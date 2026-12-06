@@ -1,0 +1,16 @@
+{
+  "spec": 1,
+  "name": "Minecraft",
+  "description": "Craftron Gaming Minecraft font; one style used for all Discord weights.",
+  "main": {
+    "ggsans-Normal": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggsans-NormalItalic": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggsans-Medium": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggsans-MediumItalic": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggsans-Semibold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggsans-Bold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggsans-ExtraBold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggmono-Normal": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf",
+    "ggmono-Bold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/fonts/Minecraft.ttf"
+  }
+}
