@@ -1,0 +1,11 @@
+{
+  "name": "QuickSwitch",
+  "description": "A mock mobile account-switcher profile preview. No authentication or session access.",
+  "authors": [
+    {
+      "name": "QuickSwitch"
+    }
+  ],
+  "main": "index.js",
+  "hash": "e2fe31e409aead5ac82f2044048a723193153ce45968f950297f120abc045829"
+}
