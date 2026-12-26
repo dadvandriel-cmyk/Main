@@ -1,0 +1,7 @@
+{
+  "name": "GhostUI",
+  "description": "Auto-hide bottom navigation and style Discord’s in-app notifications with animated accent pills.",
+  "authors": [{"name": "GhostUI"}],
+  "main": "index.js",
+  "hash": "636c79db7060b455350aedc651404cd4fe7dbf2bcd5b5553d5fd110c7b0e686f"
+}
