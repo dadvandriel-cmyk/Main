@@ -10,7 +10,64 @@
     const digits=String(value??"").trim().replace(/^#/,"");
     return /^[a-f0-9]{6}$/i.test(digits)?"#"+digits.toLowerCase():null;
   }
-  const accent=()=>hex(prefs.customColor)||accents[prefs.accent]||accents[4];
+  let themes,resolver;
+  function colorString(s){
+    if(typeof s!=="string")return null;
+    const c=hex(s);
+    if(c)return c;
+    if(/^#[a-f\d]{3}$/i.test(s))return "#"+s.slice(1).split("").map(a=>a+a).join("");
+    const m=/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*1(?:\.0+)?)?\s*\)$/i.exec(s);
+    return m?"#"+m.slice(1).map(n=>Math.min(255,+n).toString(16).padStart(2,"0")).join(""):null;
+  }
+  function lum(c){
+    const l=c.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return l[0]*.2126+l[1]*.7152+l[2]*.0722;
+  }
+  function contrast(a,b){const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+  function ink(bg,color,min=4.5){
+    if(contrast(bg,color)>=min)return color;
+    return lum(bg)>.179?"#000000":"#ffffff";
+  }
+  function palette(){
+    const theme=themes?.theme || N.Appearance?.getColorScheme?.() || "dark";
+    const light=/light|day/i.test(String(theme));
+    function read(fallback,...tokens){
+      for(const token of tokens)try{
+        const sym=vendetta.ui?.semanticColors?.[token];
+        if(sym==null)continue;
+        const c=colorString(sym)||colorString(resolver?.resolveSemanticColor?.(theme,sym));
+        if(c)return c;
+      }catch{}
+      return fallback;
+    }
+    const base=read(light?"#eff1f5":"#101218","BACKGROUND_BASE_LOWEST","BACKGROUND_PRIMARY","BG_BASE_PRIMARY");
+    const surface=read(light?"#ffffff":"#1d202a","BACKGROUND_SURFACE_HIGH","BACKGROUND_FLOATING","BG_SURFACE_RAISED","BACKGROUND_SECONDARY");
+    const primary=read(light?"#14171f":"#f3f5fc","TEXT_DEFAULT","TEXT_NORMAL","HEADER_PRIMARY");
+    const muted=read(light?"#515565":"#a6adbc","TEXT_MUTED","TEXT_SUBTLE","HEADER_SECONDARY");
+    const edge=read(light?"#d0d4dc":"#393f4e","BORDER_NORMAL","BORDER_SUBTLE");
+    const auto=read(accents[4],"BRAND_500","TEXT_BRAND","CONTROL_BRAND_FOREGROUND","TEXT_LINK");
+    const background=hex(prefs.background)||surface;
+    const foreground=hex(prefs.foreground)||primary;
+    const highlight=hex(prefs.customColor)||accents[prefs.accent]||auto;
+    return {base,surface,primary:ink(surface,primary),muted:ink(surface,muted),edge,auto,background,
+      foreground,content:ink(background,foreground),highlight,theme};
+  }
+  const accent=()=>palette().highlight;
+  function tint(node,color,depth=0){
+    if(depth>7)return node;
+    if(Array.isArray(node))return node.map(x=>tint(x,color,depth+1));
+    if(!R.isValidElement(node))return node;
+    const p=node.props,change={};
+    const name=node.type?.displayName||node.type?.name||"";
+    if((node.type===Text||/^(?:Text|TextNormal|Heading|Title|BodyText|AnimatedText)$/.test(name))&&typeof p.style!=="function")
+      change.style=[p.style,{color}];
+    if(p.children!=null&&typeof p.children!=="function"){
+      const next=tint(p.children,color,depth+1);
+      if(next!==p.children)change.children=next;
+    }
+    return Object.keys(change).length?R.cloneElement(node,change):node;
+  }
+
   function rgb([hue,s,v]){
     const x=(hue%360)/60,k=Math.floor(x),f=x-k;
     const a=v*(1-s),b=v*(1-s*f),c=v*(1-s*(1-f));
@@ -22,10 +79,6 @@
     const v=Math.max(r,g,b),d=v-Math.min(r,g,b);
     const hue=!d?0:v===r?(g-b)/d:v===g?(b-r)/d+2:(r-g)/d+4;
     return [(hue*60+360)%360,v?d/v:0,v];
-  }
-  function readable(color){
-    const [r,g,b]=color.slice(1).match(/../g).map(v=>parseInt(v,16));
-    return .299*r+.587*g+.114*b<125?"#e9edf6":color;
   }
   function Rail({index,values,change}){
     const width=R.useRef(0);
@@ -40,8 +93,8 @@
     const amount=index===0?Math.round(values[0])+"°":Math.round(ratio*100)+"%";
     return h(View,{style:{marginTop:8}},
       h(View,{style:{flexDirection:"row",justifyContent:"space-between"}},
-        h(Text,{style:{color:"#d5dae5",fontSize:13}},name),
-        h(Text,{style:{color:"#d5dae5",fontSize:13}},amount)),
+        h(Text,{style:{color:palette().primary,fontSize:13}},name),
+        h(Text,{style:{color:palette().primary,fontSize:13}},amount)),
       h(View,{accessible:true,accessibilityRole:"adjustable",accessibilityLabel:name,
         accessibilityValue:{min:0,max:100,now:Math.round(ratio*100),text:amount},
         accessibilityActions:[{name:"increment"},{name:"decrement"}],
@@ -121,10 +174,15 @@
       transform:[{translateY:progress.interpolate({inputRange:[0,1],outputRange:[0,height+10]})}]}},inside(child,outer));
   }
   function Pulse(){
-    return h(View,{style:{height:20,width:20,alignItems:"center",justifyContent:"center",backgroundColor:"#393d48",borderRadius:10}},
+    return h(View,{style:{height:20,width:20,alignItems:"center",justifyContent:"center",backgroundColor:palette().edge,borderRadius:10}},
       h(View,{style:{height:9,width:9,borderRadius:5,backgroundColor:accent()}}));
   }
-  const pill=()=>({backgroundColor:"#14171f",borderRadius:24,borderWidth:1,borderColor:"#393f4e",borderLeftWidth:3,borderLeftColor:accent(),overflow:"hidden"});
+  function pill(p){
+    const border=prefs.border||"stripe";
+    return {backgroundColor:p.background,borderRadius:({pill:26,soft:14,flat:4})[prefs.shape]??26,
+      borderWidth:border==="none"?0:border==="outline"?2:1,borderColor:border==="outline"?p.highlight:p.edge,
+      borderLeftWidth:border==="stripe"?4:border==="outline"?2:0,borderLeftColor:p.highlight,overflow:"hidden"};
+  }
   function Notice({child,preview}){
     subscribe();
     const enter=R.useRef(new Animated.Value(0)).current;
@@ -133,9 +191,10 @@
       anim.start();return ()=>anim.stop();
     },[]);
     if(!active||!enabled("notices"))return child;
+    const p=palette();
     const original=child.props.style;
-    const style=typeof original==="function"?state=>[original(state),pill()]:[original,pill()];
-    const card=R.cloneElement(child,{style});
+    const style=typeof original==="function"?state=>[original(state),pill(p)]:[original,pill(p)];
+    const card=R.cloneElement(tint(child,p.content),{style});
     if(!enabled("motion"))return card;
     const outer=layout(child);
     return h(Animated.View,{pointerEvents:"box-none",style:{...outer,opacity:enter,transform:[{translateY:enter.interpolate({inputRange:[0,1],outputRange:[-12,0]})}]}},inside(card,outer));
@@ -176,7 +235,7 @@
   }
   function kind(name){
     if(/^(?:Main|App|Mobile|Home|Redesign|TabsV2)?BottomTab(?:s)?Bar(?:Container)?$|^TabsV2TabBar$/.test(name))return "bar";
-    if(/^(?:InAppNotification(?:Banner|Card|View)?|MessageNotificationBanner|NotificationBanner|NotificationToast|ToastView|ToastCard|Toast)$/.test(name))return "banner";
+    if(/^(?:InAppNotification(?:Banner|Card|View)?|MessageNotificationBanner|NotificationBanner|NotificationToast|InAppNotificationToast|InAppMessageNotification|MessageNotificationToast|ToastView|ToastCard|ToastContent|Toast)$/.test(name))return "banner";
     if(/^(?:PrivateChannels|PrivateChannelList|ChannelList|ChannelListScreen|GuildChannelList|MessagesScreen|ChatView|ChatScreen|MessageList|DMList|FriendsList|YouScreen|UserProfileTab|NotificationsScreen|HomeScreen|SearchResultsList)$/.test(name))return "list";
   }
   function attach(mod,key,name){
@@ -222,54 +281,98 @@
   }
   function Settings(){
     const [,update]=R.useReducer(n=>n+1,0);
-    const [values,setValues]=R.useState(hsv(accent()));
-    const [draft,setDraft]=R.useState(accent().toUpperCase());
+    subscribe();
+    const p=palette();
+    const [target,select]=R.useState("customColor");
+    const value=key=>key==="customColor"?p.highlight:p[key];
+    const [values,setValues]=R.useState(hsv(p.highlight));
+    const [draft,setDraft]=R.useState(p.highlight.toUpperCase());
+    const [seq,preview]=R.useReducer(n=>n+1,0);
+    const [status,setStatus]=R.useState("");
+    const selected=value(target);
+    R.useEffect(()=>{
+      if(rgb(values)!==selected){setValues(hsv(selected));setDraft(selected.toUpperCase());}
+    },[selected,target]);
+    function choose(key){
+      const color=value(key);
+      select(key);setValues(hsv(color));setDraft(color.toUpperCase());
+    }
+    function save(color){
+      if(prefs[target]!==color){prefs[target]=color;notify();}
+    }
     function change(next){
       const color=rgb(next);
-      setValues(next);setDraft(color.toUpperCase());
-      if(prefs.customColor!==color){prefs.customColor=color;notify();}
+      setValues(next);setDraft(color.toUpperCase());save(color);
     }
     function edit(value){
       setDraft(value);
       const color=hex(value);
-      if(color){prefs.customColor=color;setValues(hsv(color));notify();}
+      if(color){save(color);setValues(hsv(color));}
     }
-    const [seq,preview]=R.useReducer(n=>n+1,0);
-    const text=(s,style)=>h(Text,{style:{fontSize:16,color:"#f3f5fc",fontWeight:"600",...style}},s);
-    const hint={color:"#a6adbc",fontSize:13,lineHeight:19,fontWeight:"400"};
+    function reset(){
+      for(const key of ["customColor","accent","background","foreground"])delete prefs[key];
+      const color=palette().auto;
+      select("customColor");setValues(hsv(color));setDraft(color.toUpperCase());notify();update();
+    }
+    const text=(s,style)=>h(Text,{style:{fontSize:16,color:p.primary,fontWeight:"600",...style}},s);
+    const hint={color:p.muted,fontSize:13,lineHeight:19,fontWeight:"400"};
     const row={flexDirection:"row",alignItems:"center"};
-    const card={backgroundColor:"#1d202a",borderRadius:18,padding:16,marginBottom:16};
+    const card={backgroundColor:p.surface,borderRadius:18,padding:16,marginBottom:16};
+    const segments=(items,current,fn)=>h(View,{style:{...row,gap:4,marginVertical:10}},
+      ...items.map(([key,label])=>h(Pressable,{key,accessibilityRole:"button",accessibilityLabel:label,
+        accessibilityState:{selected:key===current},onPress:()=>fn(key),
+        style:{flex:1,minHeight:44,justifyContent:"center",alignItems:"center",borderRadius:12,backgroundColor:key===current?p.highlight:p.base}},
+        text(label,{fontSize:13,color:key===current?ink(p.highlight,p.primary):ink(p.base,p.primary)}))));
+    function testToast(){
+      try{
+        if(!toasts?.open)throw Error();
+        toasts.open("ghostui-test-"+Date.now(),{text:"GhostUI  •  Your notification style"});
+        setStatus("Test sent to Discord. Real banners may use a different layout.");
+      }catch{setStatus("This build has no compatible toast preview.");}
+    }
     const option=(key,title,desc)=>h(View,{style:{...row,paddingVertical:10}},
       h(View,{style:{flex:1,paddingRight:12}},text(title),text(desc,{...hint,marginTop:4})),
       h(Switch,{value:enabled(key),accessibilityLabel:title,trackColor:{false:"#474c5e",true:accent()},thumbColor:"#ffffff",
         onValueChange:v=>{prefs[key]=v;show();notify();update();preview();}}));
-    const action=(title,onPress)=>h(Pressable,{accessibilityRole:"button",accessibilityLabel:title,onPress,style:{padding:13,alignItems:"center",backgroundColor:"#272c39",borderRadius:14,marginBottom:10}},text(title,{color:readable(accent())}));
-    const sample=h(View,{style:{...row,padding:14,backgroundColor:"#252938",borderRadius:12}},
+    const action=(title,onPress)=>h(Pressable,{accessibilityRole:"button",accessibilityLabel:title,onPress,style:{padding:13,alignItems:"center",backgroundColor:p.surface,borderRadius:14,marginBottom:10}},text(title,{color:ink(p.surface,p.highlight)}));
+    const sample=h(View,{style:{...row,padding:14,backgroundColor:p.surface,borderRadius:12}},
       h(Pulse),h(View,{style:{flex:1,marginLeft:12}},text("New message",{fontSize:15}),text("GhostUI notification preview",hint)),text("now",hint));
-    return h(ScrollView,{keyboardShouldPersistTaps:"handled",style:{backgroundColor:"#101218"},contentContainerStyle:{padding:18,paddingBottom:52}},
-      text("GhostUI 1.2",{fontSize:27,fontWeight:"800",marginBottom:6}),text("Navigation & in-app notifications",{...hint,marginBottom:20}),
+    return h(ScrollView,{keyboardShouldPersistTaps:"handled",style:{backgroundColor:p.base},contentContainerStyle:{padding:18,paddingBottom:52}},
+      text("GhostUI 1.3",{color:ink(p.base,p.primary),fontSize:27,fontWeight:"800",marginBottom:6}),text("Navigation & in-app notifications",{...hint,marginBottom:20}),
       h(View,{style:{marginBottom:14}},h(Notice,{key:String(seq),child:sample,preview:true})),
+      action("Send test toast",testToast),
+      !!status&&text(status,{...hint,marginBottom:12}),
       h(View,{style:card},
+        text("Notification colors"),
+        text(prefs.customColor||prefs.background||prefs.foreground||accents[prefs.accent]?"Custom colors override the theme.":"Following your Discord theme.",hint),
+        segments([["customColor","Accent"],["background","Background"],["foreground","Text"]],target,choose),
         h(View,{style:{...row,justifyContent:"space-between"}},
-          text("Accent color"),
-          h(View,{style:{...row,backgroundColor:"#101218",paddingHorizontal:10,borderRadius:12}},
-            h(View,{style:{backgroundColor:accent(),width:22,height:22,borderRadius:6,borderColor:"#757b88",borderWidth:1}}),
+          text("HEX color"),
+          h(View,{style:{...row,backgroundColor:p.base,paddingHorizontal:10,borderRadius:12}},
+            h(View,{style:{backgroundColor:selected,width:22,height:22,borderRadius:6,borderColor:"#757b88",borderWidth:1}}),
             h(N.TextInput,{accessibilityLabel:"HEX color",value:draft,onChangeText:edit,autoCapitalize:"characters",
               autoCorrect:false,autoComplete:"off",maxLength:7,selectTextOnFocus:true,
-              onBlur:()=>setDraft(accent().toUpperCase()),style:{color:"#f5f6fb",fontFamily:"monospace",fontSize:15,width:92,padding:8,height:44}}))),
-        !hex(draft)&&text("Enter six hex digits, like #B8B8B8.",{...hint,color:"#ffafbc",marginTop:6}),
+              onBlur:()=>setDraft(selected.toUpperCase()),style:{color:ink(p.base,p.primary),fontFamily:"monospace",fontSize:15,width:92,padding:8,height:44}}))),
+        !hex(draft)&&text("Enter six hex digits, like #B8B8B8.",{...hint,color:ink(p.surface,"#ffafbc"),marginTop:6}),
         values[1]===0&&text("Raise saturation for color. Keep it at zero for grey.",{...hint,marginTop:8}),
         ...[0,1,2].map(index=>h(Rail,{key:index,index,values,change})),
         h(View,{style:{...row,justifyContent:"space-between",marginTop:5}},
           text("Saved automatically",hint),
           h(Pressable,{accessibilityRole:"button",accessibilityLabel:"Reset to grey",onPress:()=>change(hsv("#b8b8b8")),style:{paddingVertical:10}},
-            text("Reset to grey",{fontSize:14,color:"#e5e8f0"})))),
+            text("Reset to grey",{fontSize:14,color:p.primary})))),
+      p.content!==p.foreground&&text("Preview text adjusted for contrast.",{...hint,marginBottom:12}),
+      action("Use Discord theme colors",reset),
+      h(View,{style:card},
+        text("Shape"),
+        segments([["pill","Pill"],["soft","Rounded"],["flat","Square"]],prefs.shape||"pill",v=>{prefs.shape=v;notify();update();}),
+        text("Border"),
+        segments([["stripe","Stripe"],["outline","Outline"],["none","None"]],prefs.border||"stripe",v=>{prefs.border=v;notify();update();})),
       action("Replay preview",preview),
       h(View,{style:card},option("auto","Auto-hide navigation","Scroll down to hide the bottom bar. Scroll up or pause to bring it back."),
-        option("notices","Notification pills","Restyle supported Discord banners and toasts."),
+        option("notices","Custom notifications","Restyle supported Discord banners and toasts."),
         option("motion","Animations","Slide and fade the bar and banners.")),
       action("Rescan screens",()=>{scan(true);show();update();}),
-      text("GhostUI 1.2  •  Seen: "+([...hits].join(", ")||"no matching screens yet"),hint),
+      text("GhostUI 1.3  •  Seen: "+([...hits].join(", ")||"no matching screens yet"),hint),
       text("Uses Discord’s existing notices. Android system notifications stay unchanged.",{...hint,marginTop:10}));
   }
   return {
@@ -277,6 +380,13 @@
     onLoad(){
       if(active)return;
       active=true;
+      try{themes=metro.findByStoreName?.("ThemeStore");}catch{}
+      try{const colors=metro.findByProps?.("SemanticColor")?.default;resolver=colors?.meta??colors?.internal;}catch{}
+      try{
+        if(themes?.addChangeListener){themes.addChangeListener(notify);undo.push(()=>themes.removeChangeListener?.(notify));}
+        const sub=N.Appearance?.addChangeListener?.(notify);
+        if(sub?.remove)undo.push(()=>sub.remove());
+      }catch{}
       try{listenScroll();}catch{}
       if(typeof toasts?.open==="function")try{
         undo.push(patcher.before("open",toasts,args=>{
@@ -292,7 +402,7 @@
     onUnload(){
       active=false;show();notify();clearInterval(scanTimer);
       while(undo.length){try{undo.pop()();}catch{}}
-      patched=new WeakMap();seen=new WeakSet();hits.clear();
+      themes=resolver=undefined;patched=new WeakMap();seen=new WeakSet();hits.clear();
     }
   };
 })()
