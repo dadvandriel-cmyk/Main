@@ -96,6 +96,20 @@
       switchUser: action(["switchAccountById", "switchToAccountById"])
     };
   }
+  // Retain only the error category. Discord owns all challenge data and input.
+  function verificationStatus(result) {
+    for (const data of [result, result?.body, result?.error, result?.response?.data, result?.error?.body]) {
+      const message = typeof data === "string" ? data : data?.message;
+      if ([message, data?.code].some(v => typeof v === "string" &&
+          /(?:\brp[ _-]?id\b|rp_id|relying party id|digital asset links)/i.test(v))) return "Passkey";
+      if (!data || typeof data !== "object") continue;
+      if (data.code === 60003 || data.mfa === true || data.mfa_required === true ||
+          data.mfa?.required === true || data.mfa?.methods?.length > 0) return "MFA";
+      if (data.code === 50178 || data.verification_required === true || data.email_verification_required === true)
+        return "Account verification";
+    }
+    return "";
+  }
   let pending = false;
   function Panel({ dismiss = () => {} }) {
     const [, refresh] = React.useReducer(n => n + 1, 0);
@@ -113,6 +127,9 @@
     const [scan, rescan] = React.useReducer(n => n + 1, 0);
     const api = React.useMemo(actions, [scan, current, users.length]);
 
+    const [challenge, setChallenge] = React.useState("");
+    const [help, setHelp] = React.useState(false);
+    React.useEffect(() => { setChallenge(""); setError(""); }, [current]);
     async function run(id, chooserOnly = false) {
       if (pending || !enabled) return;
       const live = accounts();
@@ -125,11 +142,16 @@
       if (!fn) return setError("No compatible Discord account action is available.");
       pending = true;
       setError("");
+      setChallenge("");
       try {
         const result = await (id && fn === direct ? fn(id) : fn());
+        const status = verificationStatus(result);
+        if (status) return setChallenge(status);
         if (result === false || result?.success === false || result?.error) throw Error();
         dismiss();
-      } catch {
+      } catch (failure) {
+        const status = verificationStatus(failure);
+        if (status) return setChallenge(status);
         setError("Discord could not complete the request. Sign in again through Discord’s own account menu.");
       } finally { pending = false; }
     }
@@ -149,6 +171,10 @@
       button("Rescan Discord menus", () => { setError(""); rescan(); }),
       label((api.sheet ? "Account sheet found" : api.choose || api.add ? "Account screen or action found" : "No account menu") +
         " • " + users.length + " visible • Scan " + (scan + 1), { margin: 10 }),
+      button("Passkey or MFA help", () => setHelp(v => !v)),
+      (help || challenge === "Passkey") && label("RP ID error? Cancel the passkey prompt. In Discord, choose another verification method if offered. Use your authenticator or an unused backup code only in Discord. If passkeys are your only option, use the official Discord app or discord.com. That login stays separate from Endcord.", { margin: 10, lineHeight: 20 }),
+      !!challenge && challenge !== "Passkey" && label(challenge + " required. Complete the prompt in Discord. If it did not appear, open Discord’s account menu and sign in again.", { margin: 10, lineHeight: 19 }),
+      !!challenge && challenge !== "Passkey" && (api.add || api.choose) && button("Sign in through Discord", () => run()),
       !!error && label(error, { margin: 10, color: "#ffb5ad", lineHeight: 18 }));
   }
   const ID = "QUICKSWITCH_ACCOUNTS";
@@ -258,7 +284,7 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label("QuickSwitch 0.8 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
+      h(Panel), label("QuickSwitch 0.9 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
   }
   let timer;
   return {
