@@ -1,11 +1,7 @@
 {
   "name": "QuickSwitch",
-  "description": "Experimental profile-header mock account switcher for Endcord Mobile Next.",
-  "authors": [
-    {
-      "name": "QuickSwitch"
-    }
-  ],
+  "description": "Real Discord account menu beside the profile close button. Native actions depend on the Android build.",
+  "authors": [{ "name": "QuickSwitch" }],
   "main": "index.js",
-  "hash": "78d6b7370f13d9347f3106392ba56e14565d76309530c79222da98ee6b9a0e42"
+  "hash": "7db3f35e4b4570cbd9c187768096280143bf94f979723606936ddc6dff0621d8"
 }

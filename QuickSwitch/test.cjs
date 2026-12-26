@@ -12,6 +12,7 @@ const React = {
   createElement(type, props, ...children) { return { type, key: props?.key, props: { ...props, children } }; },
   isValidElement(node) { return !!node?.type && !!node?.props; },
   cloneElement(node, props, ...children) { return { ...node, props: { ...node.props, ...props, ...(children.length ? { children } : {}) } }; },
+  useMemo(fn) { return fn(); },
   useEffect() {},
   useRef(value) { return { current: value }; },
   useReducer(fn, initialValue) { const [value, set] = React.useState(initialValue); return [value, () => set(fn)]; },
@@ -42,8 +43,14 @@ const patcher = { after(key, object, callback) {
   return () => { object[key] = original; };
 } };
 let timer;
+const me = { id: '1', username: 'testA' }, other = { id: '2', username: 'testB' };
+const stores = { UserStore: {getCurrentUser: () => me}, MultiAccountStore: {getValidUsers: () => [me, other]} };
+const calls = [];
+const api = { getCanUseMultiAccountMobile: () => false, switchAccount: id => calls.push(id), openAddAccountModal: () => calls.push('add') };
+const findByStoreName = n => stores[n];
+const findByProps = (...keys) => keys.every(k => k in api) ? api : null;
 const plugin = vm.runInNewContext(source, {
-  vendetta: { metro: { common: { React, ReactNative }, modules }, patcher },
+  vendetta: { metro: { findByStoreName, findByProps, common: { React, ReactNative }, modules }, patcher },
   setInterval: cb => { timer = cb; return 1; }, clearInterval: () => { timer = null; }
 });
 function flatten(node) {
@@ -84,45 +91,31 @@ const late = { default: nativeHeader.default };
 modules[4] = moduleOf("modules/user_profile/native/UserProfileToolbar.tsx", late);
 timer();
 assert.equal(late.default().props.children.length, 4, "nested patch does not add a duplicate");
-render();
-assert.equal(text("Switch account"), false);
-press("Switch account");
-assert.ok(text("Switch account"));
-assert.ok(find("Switch mock account to primary").props.accessibilityState.selected);
-press("Switch mock account to alternate");
-assert.equal(text("Switch account"), false);
-assert.ok(text("alternate"));
-press("Switch account");
-assert.ok(find("Switch mock account to alternate").props.accessibilityState.selected);
-action("+  Add Account");
-find("Mock account name").props.onChangeText("alternate");
-render();
-action("Add mock account");
-assert.ok(text("That mock account already exists."));
-find("Mock account name").props.onChangeText("New Demo");
-render();
-action("Add mock account");
-press("Switch mock account to New Demo");
-assert.ok(text("New Demo"));
-press("Close profile preview");
-assert.ok(text("Open profile preview"));
-action("Open profile preview");
-assert.ok(find("Switch account"));
-assert.ok(text("New Demo"));
-// Mount the injected component, not just the settings preview.
-state.length = 0;
-const nativeButton = injected.props.children[2];
-function renderNative() { cursor = 0; nodes = flatten(nativeButton.type()); }
-renderNative();
-find("QuickSwitch accounts").props.onPress();
-renderNative();
-assert.ok(nodes.some(n => n.type === "Modal"), "native header opens a modal");
-assert.ok(find("Switch mock account to New Demo"), "mock profiles survive between preview and header");
-find("Switch mock account to primary").props.onPress();
-renderNative();
-assert.equal(nodes.some(n => n.type === "Modal"), false, "switching closes the native menu");
-plugin.onUnload();
-assert.equal(timer, null);
-assert.equal(nativeHeader.default().props.children.length, 3, "unload restores original");
-assert.equal(slotHeader.default().props.leading.type, "Pressable");
-console.log("QuickSwitch manifest, preview, header placement, native menu, late loading, account actions and cleanup passed.");
+
+(async () => {
+  assert.equal(api.getCanUseMultiAccountMobile(), true);
+  render();
+  assert.ok(find('@testA').props.disabled);
+  await find('@testB').props.onPress();
+  await find('+  Add Account').props.onPress();
+  assert.deepEqual(calls, ['2','add']);
+  state.length = 0;
+  function header() { cursor = 0; nodes = flatten(injected.props.children[2].type()); }
+  header(); find("QuickSwitch accounts").props.onPress(); header();
+  assert.ok(nodes.some(n => n.type === "Modal"));
+  delete api.switchAccount; delete api.openAddAccountModal;
+  api.openAccountSwitcher = () => calls.push('chooser');
+  header();
+  await find('@testB').props.onPress();
+  assert.deepEqual(calls, ['2','add','chooser']);
+  header(); assert.ok(!nodes.some(n => n.type === "Modal"));
+  delete api.openAccountSwitcher;
+  state.length = 0; render(); await find('+  Add Account').props.onPress(); render();
+  assert.ok(nodes.some(n => String(n.props.children).includes('arrow beside')));
+  plugin.onUnload();
+  assert.equal(api.getCanUseMultiAccountMobile(), false);
+  assert.equal(timer, null);
+  assert.equal(nativeHeader.default().props.children.length, 3);
+  assert.equal(slotHeader.default().props.leading.type, 'Pressable');
+  console.log('Passed manifest, profile header, accounts, native actions, missing actions and unload tests');
+})().catch(err => { console.error(err); process.exitCode = 1; });

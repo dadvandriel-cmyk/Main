@@ -1,15 +1,9 @@
 (() => {
   "use strict";
   const { React, ReactNative: RN } = vendetta.metro.common;
-  const { View, Text, Pressable, TextInput, ScrollView, Modal, Dimensions } = RN;
+  const { View, Text, Pressable, ScrollView, Modal, Dimensions } = RN;
   const h = React.createElement;
   const c = { bg: "#141518", card: "#202227", edge: "#35373e", fg: "#f2f3f5", muted: "#a9abb3", green: "#56cf91" };
-  const colors = ["#46516a", "#655479", "#385952", "#765942"];
-  const initial = [
-    { id: 1, name: "primary", color: colors[0] },
-    { id: 2, name: "alternate", color: colors[1] },
-    { id: 3, name: "studio", color: colors[2] }
-  ];
   const row = { flexDirection: "row", alignItems: "center" };
   const text = (value, style = {}, props = {}) => h(Text, { ...props, style: { color: c.fg, fontSize: 15, ...style } }, value);
   const label = (value, style = {}) => text(value, { color: c.muted, fontSize: 12, ...style });
@@ -22,90 +16,108 @@
     return h(Pressable, { accessibilityRole: "button", accessibilityLabel: title, accessibilityState: expanded === undefined ? undefined : { expanded }, onPress,
       style: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: expanded ? "#30333a" : "transparent" } }, children);
   }
-  function Avatar({ profile, size = 40 }) {
-    return h(View, { style: { backgroundColor: profile.color, width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center" } },
-      text(Array.from(profile.name)[0].toUpperCase(), { fontSize: size * 0.41, fontWeight: "700" }));
-  }
-  function Action({ title, onPress, disabled }) {
-    return h(Pressable, { accessibilityRole: "button", accessibilityState: { disabled: !!disabled }, disabled: !!disabled, onPress,
-      style: { minHeight: 48, padding: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#30333a", borderRadius: 10, opacity: disabled ? 0.45 : 1 } }, text(title, { fontWeight: "600" }));
-  }
-  function normalizeName(value) {
-    return value.trim().replace(/\s+/g, " ").slice(0, 24);
-  }
-  let mockProfiles = initial, mockActive = 1;
   const subscriptions = new Set();
   let enabled = false, scanTimer = null, headerHits = 0;
   const unpatches = [], matchedPaths = new Set();
   let patched = new WeakMap();
   const changes = () => { for (const listener of subscriptions) listener(); };
-  function useMockSwitcher() {
-    const [profiles, updateProfiles] = React.useState(mockProfiles);
-    const [active, updateActive] = React.useState(mockActive);
-    function setProfiles(value) { mockProfiles = value; updateProfiles(value); }
-    function setActive(value) { mockActive = value; updateActive(value); }
-    const [open, setOpen] = React.useState(false);
-    const [adding, setAdding] = React.useState(false);
-    const [name, setName] = React.useState("");
+
+  const { metro } = vendetta;
+  function lookup(...names) {
+    try { return metro.findByProps(...names); } catch { return null; }
+  }
+  function store(name) {
+    try { return metro.findByStoreName(name); } catch { return null; }
+  }
+  function accounts() {
+    const saved = store("MultiAccountStore");
+    const users = new Map();
+    let me;
+    function put(user) {
+      if (!user?.id || users.has(user.id)) return;
+      users.set(user.id, { id: user.id, name: user.username || user.globalName || String(user.id) });
+    }
+    try { me = store("UserStore")?.getCurrentUser?.(); put(me); } catch {}
+    try {
+      const list = saved?.getValidUsers?.() ?? saved?.getUsers?.();
+      if (Array.isArray(list)) list.forEach(put);
+    } catch {}
+    return { current: me?.id, users: [...users.values()] };
+  }
+
+  // Optional Discord exports vary across Android releases.
+  function action(names) {
+    for (const name of names) {
+      const mod = lookup(name);
+      if (typeof mod?.[name] === "function") return mod[name].bind(mod);
+    }
+  }
+  function actions() {
+    const multi = lookup("switchAccount", "getCanUseMultiAccountMobile")
+      || lookup("switchAccount", "switchAccountToken")
+      || lookup("switchAccount", "removeAccount");
+    return {
+      choose: action(["openAccountSwitcher", "showAccountSwitcher", "openAccountSwitcherModal", "openMultiAccountModal", "showAccountSwitcherActionSheet"]),
+      add: action(["openAddAccountModal", "openAddAccountSheet", "showAddAccountModal", "openAddAccountFlow"]),
+      switchUser: action(["switchAccountById", "switchToAccountById"]) ||
+        (typeof multi?.switchAccount === "function" ? id => multi.switchAccount(id) : null)
+    };
+  }
+  let pending = false, nativeFeature = false;
+  function Panel({ dismiss = () => {} }) {
+    const [, refresh] = React.useReducer(n => n + 1, 0);
     const [error, setError] = React.useState("");
-    const current = profiles.find(p => p.id === active) || profiles[0];
-    function openMenu() { updateProfiles(mockProfiles); updateActive(mockActive); setOpen(true); }
-    function dismiss() { setOpen(false); setAdding(false); setName(""); setError(""); }
-    function addProfile() {
-      const cleaned = normalizeName(name);
-      if (!cleaned) return;
-      if (profiles.some(p => p.name.toLowerCase() === cleaned.toLowerCase())) return setError("That mock account already exists.");
-      if (profiles.length >= 12) return setError("Maximum 12 mock accounts.");
-      const next = { id: Math.max(...profiles.map(p => p.id)) + 1, name: cleaned, color: colors[profiles.length % colors.length] };
-      setProfiles([...profiles, next]); setName(""); setError(""); setAdding(false);
+    React.useEffect(() => {
+      const stores = [store("UserStore"), store("MultiAccountStore")].filter(Boolean);
+      subscriptions.add(refresh);
+      stores.forEach(s => s.addChangeListener?.(refresh));
+      return () => {
+        subscriptions.delete(refresh);
+        stores.forEach(s => s.removeChangeListener?.(refresh));
+      };
+    }, []);
+    const { users, current } = accounts();
+    const api = React.useMemo(actions, [users.length, current]);
+    async function run(id) {
+      if (pending || !enabled || (id && current === id)) return;
+      if (id && !accounts().users.some(u => u.id === id)) return setError("Account list changed. Reopen QuickSwitch.");
+      const direct = id ? api.switchUser : api.add;
+      const fn = direct || api.choose;
+      if (!fn) return setError(nativeFeature ? "Close this menu and try the arrow beside your profile name. Discord handles adding and switching there if available." : "This Discord build exposes no compatible account menu. Your account is unchanged.");
+      pending = true;
+      setError("");
+      try {
+        const result = await (id && direct ? fn(id) : fn());
+        if (result === false) throw Error();
+        dismiss();
+      } catch {
+        setError("Discord could not open or complete this action. Check your profile menu.");
+      } finally { pending = false; }
     }
-    function entry(p) {
-      const selected = p.id === active;
-      return h(Pressable, { key: p.id, accessibilityRole: "button", accessibilityLabel: "Switch mock account to " + p.name,
-        accessibilityState: { selected }, onPress: () => { setActive(p.id); dismiss(); },
-        style: { ...row, minHeight: 58, padding: 8, borderRadius: 10, backgroundColor: selected ? "#30333a" : "transparent" } },
-        h(Avatar, { profile: p }),
-        h(View, { style: { flex: 1, marginLeft: 12 } }, text(p.name, { fontWeight: "600" }, { numberOfLines: 1 }), label(selected ? "Active account" : "@" + p.name.toLowerCase().replace(/ /g, "_"))),
-        text(selected ? "✓" : "›", { color: selected ? c.green : c.muted, fontSize: 21, marginHorizontal: 6 }));
-    }
-    function menu() { return h(View, { style: { alignSelf: "flex-end", width: "100%", maxWidth: 340, backgroundColor: "#191a1e", borderWidth: 1, borderColor: c.edge, borderRadius: 14, padding: 8, marginTop: 6, marginBottom: 12 } },
-          text("Switch account", { fontSize: 14, fontWeight: "700", margin: 8 }),
-          label("Mock accounts only", { marginHorizontal: 8, marginBottom: 4 }),
-          ...[current, ...profiles.filter(p => p.id !== current.id)].map(entry),
-          h(View, { style: { height: 1, backgroundColor: c.edge, marginVertical: 8 } }),
-          adding ? h(View, { style: { padding: 4 } },
-            h(TextInput, { accessibilityLabel: "Mock account name", placeholder: "Mock account name", placeholderTextColor: c.muted, maxLength: 24, autoCorrect: false, value: name, onChangeText: v => { setName(v); setError(""); },
-              style: { color: c.fg, backgroundColor: c.bg, borderWidth: 1, borderColor: c.edge, borderRadius: 10, paddingHorizontal: 12, minHeight: 48, marginBottom: 8 } }),
-            !!error && text(error, { color: "#ff9aa5", fontSize: 13, marginBottom: 8 }),
-            h(Action, { title: "Add mock account", disabled: !normalizeName(name), onPress: addProfile }),
-            h(Pressable, { accessibilityRole: "button", onPress: () => { setAdding(false); setName(""); setError(""); }, style: { minHeight: 48, justifyContent: "center", alignItems: "center" } }, label("Cancel"))) :
-          h(Action, { title: "+  Add Account", onPress: () => setAdding(true), disabled: profiles.length >= 12 })); }
-    return { current, open, setOpen: openMenu, dismiss, menu };
+    const button = (title, onPress, active = false, key = title) =>
+      h(Pressable, { key, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { selected: active },
+        disabled: active, onPress, style: ({ pressed }) => ({ ...row, padding: 12, minHeight: 50, borderRadius: 12, backgroundColor: pressed || active ? "#30333a" : "transparent" }) },
+        text(title, { flex: 1, fontWeight: "600" }, { numberOfLines: 1 }),
+        active ? text("✓", { color: c.green, fontSize: 20 }) : label("›", { fontSize: 22 }));
+    return h(View, { style: { backgroundColor: c.bg, padding: 10, borderRadius: 18, borderWidth: 1, borderColor: c.edge } },
+      text("Switch account", { fontSize: 18, fontWeight: "700", margin: 10 }),
+      ...users.map(u => button("@" + u.name, () => run(u.id), u.id === current, u.id)),
+      !users.length && label("No accounts visible to QuickSwitch.", { margin: 10 }),
+      button("+  Add Account", () => run()),
+      !!error && label(error, { margin: 10, color: "#ffb5ad", lineHeight: 18 }));
   }
   function Settings() {
-    const { current, open, setOpen, dismiss, menu } = useMockSwitcher();
-    const [visible, setVisible] = React.useState(true);
-    const [, redraw] = React.useReducer(n => n + 1, 0);
-    React.useEffect(() => { subscriptions.add(redraw); return () => subscriptions.delete(redraw); }, []);
-    return h(ScrollView, { keyboardShouldPersistTaps: "handled", style: { flex: 1, backgroundColor: c.bg }, contentContainerStyle: { padding: 16, paddingBottom: 32 } },
-      h(View, { style: { ...row, justifyContent: "space-between", marginBottom: 12 } }, text("QuickSwitch", { fontSize: 24, fontWeight: "700" }), label("MOCK PREVIEW")),
-      label(headerHits ? "Profile header: button inserted" : matchedPaths.size ? "Profile header: candidate found; reopen your profile" : "Profile header: waiting for compatible screen", { marginBottom: 8 }),
-      !!matchedPaths.size && label(Array.from(matchedPaths).slice(0, 3).map(p => p.split("/").pop()).join(", "), { marginBottom: 8 }),
-      !visible ? h(Action, { title: "Open profile preview", onPress: () => setVisible(true) }) :
-      h(View, { style: { backgroundColor: c.card, borderRadius: 18, borderWidth: 1, borderColor: c.edge, padding: 12 } },
-        h(View, { style: row },
-          h(IconButton, { title: "Close profile preview", onPress: () => { dismiss(); setVisible(false); } }, text("×", { fontSize: 30, lineHeight: 34 })),
-          h(IconButton, { title: "Switch account", expanded: open, onPress: () => open ? dismiss() : setOpen(true) }, h(PersonIcon)),
-          text("Profile", { flex: 1, fontSize: 18, fontWeight: "700", marginLeft: 4 })),
-        open && menu(),
-        h(View, { style: { height: 62, borderRadius: 12, backgroundColor: "#383c49", marginTop: 8, marginBottom: 12 } }),
-        h(View, { style: { ...row, padding: 4 } }, h(Avatar, { profile: current, size: 64 }),
-          h(View, { style: { flex: 1, marginLeft: 14 } }, text(current.name, { fontWeight: "700", fontSize: 23 }, { numberOfLines: 1 }),
-            label("@" + current.name.toLowerCase().replace(/ /g, "_")), text("●  Online", { fontSize: 12, color: c.green, marginTop: 5 })))),
-      label("Demo only. No account login, sessions or authentication.", { marginTop: 14 }));
+    return h(ScrollView, { contentContainerStyle: { padding: 16 } },
+      h(Panel), label(headerHits ? "Profile button inserted" : "Open your profile again to check the header.", { marginTop: 16 }),
+      label(nativeFeature ? "Mobile switcher feature detected" : "Mobile switcher feature unavailable"));
+  }
+  function useSwitcher() {
+    const [open, setOpen] = React.useState(false);
+    const dismiss = () => setOpen(false);
+    return { open, setOpen, dismiss, menu: () => h(Panel, { dismiss }) };
   }
   function HeaderSwitch() {
-    const { open, setOpen, dismiss, menu } = useMockSwitcher();
+    const { open, setOpen, dismiss, menu } = useSwitcher();
     const anchor = React.useRef(null);
     const [, redraw] = React.useReducer(n => n + 1, 0);
     React.useEffect(() => { subscriptions.add(redraw); return () => subscriptions.delete(redraw); }, []);
@@ -133,7 +145,7 @@
   }
 
   // Endcord Next exposes loaded Metro module descriptors; inspect only profile UI paths.
-  // Never initialize modules or examine authentication/account stores.
+  // Only inspect initialized UI modules here.
   const key = "quickswitch-native-header";
   const typeName = t => String(t?.displayName || t?.name || t?.type?.displayName || t?.type?.name || "");
   function isElement(e) { return React.isValidElement(e); }
@@ -287,10 +299,18 @@
   return {
     onLoad() {
       if (enabled) return;
-      enabled = true; scan(); scanTimer = setInterval(scan, 1800);
+      enabled = true;
+      const feature = lookup("getCanUseMultiAccountMobile");
+      if (typeof feature?.getCanUseMultiAccountMobile === "function") {
+        try {
+          const undo = vendetta.patcher.after("getCanUseMultiAccountMobile", feature, () => true);
+          if (typeof undo === "function") { unpatches.push(undo); nativeFeature = true; }
+        } catch {}
+      }
+      scan(); scanTimer = setInterval(scan, 6000);
     },
     onUnload() {
-      enabled = false;
+      enabled = false; nativeFeature = false;
       if (scanTimer !== null) clearInterval(scanTimer);
       scanTimer = null;
       while (unpatches.length) { try { unpatches.pop()(); } catch {} }
@@ -299,3 +319,4 @@
     settings: Settings
   };
 })()
+
