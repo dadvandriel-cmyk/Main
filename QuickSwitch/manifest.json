@@ -1,7 +1,7 @@
 {
   "name": "QuickSwitch",
-  "description": "0.6 • Account Switcher above Account Settings, with optional More Alts handoff.",
+  "description": "0.7 • Open Discord’s own account screens from Settings.",
   "authors": [{ "name": "QuickSwitch" }],
   "main": "index.js",
-  "hash": "3c1a1b0e39bd9510439138a18f24ea88560525b93294a32f6b89147dc5fa9d10"
+  "hash": "20425bb1d70c114561c4d4f840eaf7d95cc9bb68031e76a31763fb0660162b7b"
 }

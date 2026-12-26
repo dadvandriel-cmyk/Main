@@ -46,8 +46,8 @@
   }
   function actions() {
     return {
-      choose: action(["openAccountSwitcher", "showAccountSwitcher", "openAccountSwitcherModal", "openMultiAccountModal", "showAccountSwitcherActionSheet"]),
-      add: action(["openAddAccountModal", "openAddAccountSheet", "showAddAccountModal", "openAddAccountFlow"]),
+      choose: nativeScreen("choose") || action(["openAccountSwitcher", "showAccountSwitcher", "openAccountSwitcherModal", "openMultiAccountModal", "showAccountSwitcherActionSheet"]),
+      add: nativeScreen("add") || action(["openAddAccountModal", "openAddAccountSheet", "showAddAccountModal", "openAddAccountFlow"]),
       switchUser: action(["switchAccountById", "switchToAccountById"])
     };
   }
@@ -65,9 +65,9 @@
       };
     }, []);
     const { users, current } = accounts();
-    const api = React.useMemo(actions, [users.length, current]);
-    const more = manager();
-    async function run(id, external = false) {
+    const api = actions();
+
+    async function run(id, chooserOnly = false) {
       if (pending || !enabled) return;
       const live = accounts();
       if (id && live.current === id) return;
@@ -75,16 +75,16 @@
       const native = actions();
       // A generic switchAccount export has no guaranteed ID-based signature.
       const direct = id ? native.switchUser : native.add;
-      const fn = external ? manager() : (id ? native.choose || direct : direct || native.choose);
+      const fn = chooserOnly ? native.choose : (id ? native.choose || direct : direct || native.choose);
       if (!fn) return setError("No compatible Discord account action is available.");
       pending = true;
       setError("");
       try {
-        const result = await (!external && id && fn === direct ? fn(id) : fn());
+        const result = await (id && fn === direct ? fn(id) : fn());
         if (result === false || result?.success === false || result?.error) throw Error();
         dismiss();
       } catch {
-        setError(external ? "More Alts could not open." : "Discord could not complete the request. Sign in again through Discord’s own account menu.");
+        setError("Discord could not complete the request. Sign in again through Discord’s own account menu.");
       } finally { pending = false; }
     }
     const button = (title, onPress, active = false, key = title) =>
@@ -96,19 +96,39 @@
       text("Switch account", { fontSize: 18, fontWeight: "700", margin: 10 }),
       ...users.map(u => button("@" + u.name, () => run(u.id), u.id === current, u.id)),
       !users.length && label("No accounts visible to QuickSwitch.", { margin: 10 }),
-      (api.add || api.choose) && button("+  Add Account", () => run()),
-      more && button("Open More Alts", () => run(null, true)),
-      !api.add && !api.choose && label("To sign in, tap the arrow beside your Discord profile name and look for Add Account. This build has no direct sign-in shortcut.", { margin: 10, lineHeight: 18 }),
+      api.add && button("+  Add Account", () => run()),
+      api.choose && button("Open Discord account switcher", () => run(null, true)),
+
+      !api.add && !api.choose && label("No Discord sign-in screen detected. Check the arrow beside your profile name for Add Account.", { margin: 10, lineHeight: 18 }),
       !!error && label(error, { margin: 10, color: "#ffb5ad", lineHeight: 18 }));
   }
   const ID = "QUICKSWITCH_ACCOUNTS";
   const title = () => "Account Switcher";
   let constants, installed = false, lastSections;
-  function manager() {
+  // Only navigate to routes present in the current Discord navigator.
+  // Never send a password, token or account ID as a route parameter.
+  function nativeScreen(kind) {
     try {
-      const row = constants?.SETTING_RENDERER_CONFIG?.AccountSwitcher;
-      if (typeof row?.onPress === "function" && row.usePredicate?.() !== false)
-        return () => row.onPress();
+      const ref = lookup("getRootNavigationRef")?.getRootNavigationRef?.();
+      const nav = ref?.current ?? ref ?? metro.common.navigation;
+      if (!nav?.navigate) return;
+      const match = kind === "add" ? /^(?:user)?addaccount(?:screen|modal)?$/ :
+        /^(?:user)?(?:accountswitcher|switchaccounts?|manageaccounts|multiaccountswitcher)(?:screen|modal|sheet)?$/;
+      const accepts = name => typeof name === "string" && match.test(name.replace(/[_ -]/g, "").toLowerCase());
+      let state = nav.getRootState?.() ?? nav.getState?.();
+      for (let depth = 0; state && depth < 12; depth++) {
+        const name = state.routeNames?.find(accepts);
+        if (name) return () => nav.navigate(name);
+        state = state.routes?.[state.index ?? 0]?.state;
+      }
+      const rows = constants?.SETTING_RENDERER_CONFIG ?? {};
+      for (const key of Object.keys(rows)) {
+        if (key !== key.toUpperCase() || !accepts(key)) continue;
+        const row = rows[key];
+        if (typeof row?.onPress === "function") return () => row.onPress();
+        const route = row?.screen?.route;
+        if (accepts(route)) return () => nav.navigate(route);
+      }
     } catch {}
   }
   function openPage() {
@@ -189,7 +209,7 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label("QuickSwitch 0.6 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
+      h(Panel), label("QuickSwitch 0.7 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
   }
   let timer;
   return {

@@ -61,9 +61,19 @@ function buttons(){
   return panel.type({}).props.children.filter(n=>n?.type==="Pressable");
 }
 assert.equal(buttons()[0].props.disabled,true);
-assert.equal(buttons()[1].props.accessibilityLabel,"Open More Alts");
+assert.equal(buttons().length,1);
+assert.equal(opened,0);
+const nav=api.getRootNavigationRef;
+let seen=[];
+api.getRootNavigationRef=()=>({getRootState:()=>({routes:[{state:{routeNames:["ADD_ACCOUNT","ACCOUNT_SWITCHER"]}}]}),navigate:(...args)=>seen.push(args)});
+await buttons()[1].props.onPress();
+await buttons()[2].props.onPress();
+assert.deepEqual(seen,[["ADD_ACCOUNT"],["ACCOUNT_SWITCHER"]]);
+api.getRootNavigationRef=nav;
+current.ACCOUNT_SWITCHER={onPress:()=>opened++};
 await buttons()[1].props.onPress();
 assert.equal(opened,1);
+delete current.ACCOUNT_SWITCHER;
 delete current.AccountSwitcher;
 assert.equal(buttons().length,1);
 api.openAddAccountModal=()=>opened++;
@@ -100,6 +110,6 @@ const create=api.createList; delete api.createList;
 plugin.onLoad(); api.createList=create; timer();
 assert.equal(api.createList({sections}).length,3);
 plugin.onUnload();
-console.log("Passed manifest, settings order, deduplication, navigation, manager handoff, native add, lazy loading and unload");
+console.log("Passed manifest, settings order, deduplication, navigation, registered screens, no third-party login, native add, lazy loading and unload");
 
 })().catch(err=>{console.error(err);process.exitCode=1;});
