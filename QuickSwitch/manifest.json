@@ -1,7 +1,7 @@
 {
   "name": "QuickSwitch",
-  "description": "Real Discord account menu beside the profile close button. Native actions depend on the Android build.",
+  "description": "0.4 • Real Discord account menu beside the profile close button. Native actions depend on the Android build.",
   "authors": [{ "name": "QuickSwitch" }],
   "main": "index.js",
-  "hash": "7db3f35e4b4570cbd9c187768096280143bf94f979723606936ddc6dff0621d8"
+  "hash": "3e41f3b7ac1226936ecc9e226a0f60bfb08e75070a0e483dcb9f9beced774bae"
 }

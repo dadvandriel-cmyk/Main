@@ -8,7 +8,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "manifest.json"
 assert.equal(crypto.createHash("sha256").update(source).digest("hex"), manifest.hash);
 const state = [];
 let cursor = 0;
-const React = {
+const React = { Fragment: "Fragment",
   createElement(type, props, ...children) { return { type, key: props?.key, props: { ...props, children } }; },
   isValidElement(node) { return !!node?.type && !!node?.props; },
   cloneElement(node, props, ...children) { return { ...node, props: { ...node.props, ...props, ...(children.length ? { children } : {}) } }; },
@@ -112,7 +112,19 @@ assert.equal(late.default().props.children.length, 4, "nested patch does not add
   delete api.openAccountSwitcher;
   state.length = 0; render(); await find('+  Add Account').props.onPress(); render();
   assert.ok(nodes.some(n => String(n.props.children).includes('arrow beside')));
+  const banner = { default: { type: () => h("Image", {}) } };
+  modules[5] = moduleOf("modules/user_profile/native/UserProfileBanner.tsx", banner);
+  timer();
+  assert.equal(banner.default.type({user: other}).type, "Image");
+  assert.equal(banner.default.type({user: me, isEditing: true}).type, "Image");
+  const own = banner.default.type({user: me});
+  assert.equal(own.type, "Fragment");
+  state.length = 0; cursor = 0;
+  nodes = flatten(own);
+  assert.ok(find("QuickSwitch accounts"));
+  assert.equal(nodes.find(n => n.props.style?.position === "absolute").props.style.left, 66);
   plugin.onUnload();
+  assert.equal(banner.default.type({user: me}).type, "Image");
   assert.equal(api.getCanUseMultiAccountMobile(), false);
   assert.equal(timer, null);
   assert.equal(nativeHeader.default().props.children.length, 3);

@@ -108,7 +108,8 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label(headerHits ? "Profile button inserted" : "Open your profile again to check the header.", { marginTop: 16 }),
+      h(Panel), label("QuickSwitch 0.4 • Header matches " + headerHits + " • Banner " +
+        (bannerReady ? "ready (" + bannerHits + ")" : "missing"), { marginTop: 16 }),
       label(nativeFeature ? "Mobile switcher feature detected" : "Mobile switcher feature unavailable"));
   }
   function useSwitcher() {
@@ -116,7 +117,12 @@
     const dismiss = () => setOpen(false);
     return { open, setOpen, dismiss, menu: () => h(Panel, { dismiss }) };
   }
-  function HeaderSwitch() {
+  function HeaderSwitch({ floating = false } = {}) {
+    React.useEffect(() => {
+      if (floating) return;
+      inlineCount++; changes();
+      return () => { inlineCount--; changes(); };
+    }, [floating]);
     const { open, setOpen, dismiss, menu } = useSwitcher();
     const anchor = React.useRef(null);
     const [, redraw] = React.useReducer(n => n + 1, 0);
@@ -158,7 +164,7 @@
   let closeAssets;
   function closeIcon(e) {
     const p = e.props || {};
-    const tags = [typeName(e.type), p.name, p.iconName, p.testID, p.accessibilityLabel, p.icon?.name].filter(v => typeof v === "string").join(" ");
+    const tags = [typeName(e.type), p.name, p.iconName, p.testID, p.accessibilityLabel, p.icon?.name, typeName(p.icon), typeName(p.leadingIcon)].filter(v => typeof v === "string").join(" ");
     if (/(?:^|\b)(?:x|close|dismiss|sluiten)(?:\b|icon|button)|(?:X|Close)(?:Small|Large|Medium)?Icon/i.test(tags)) return true;
     if (!closeAssets) {
       closeAssets = new Set();
@@ -238,6 +244,57 @@
     }
     return root;
   }
+  // Endcord ViewIcons uses this same ProfileBanner export. Place a sibling
+  // over the banner so an Image never receives unsupported children.
+  let inlineCount = 0, bannerHits = 0, bannerReady = false;
+  function BannerButton() {
+    const [, redraw] = React.useReducer(n => n + 1, 0);
+    React.useEffect(() => { subscriptions.add(redraw); return () => subscriptions.delete(redraw); }, []);
+    if (!enabled || inlineCount) return null;
+    const inset = RN.StatusBar?.currentHeight || 0;
+    return h(View, { pointerEvents: "box-none", style: {
+      position: "absolute", left: 66, top: inset + 6, zIndex: 100, elevation: 8,
+      width: 48, height: 48
+    } }, h(HeaderSwitch, { floating: true }));
+  }
+  function ownProfile(p) {
+    const id = p?.user?.id ?? p?.userId ?? p?.displayProfile?.userId ?? p?.displayProfile?.id;
+    if (!id) return selfProps(p);
+    return id === store("UserStore")?.getCurrentUser?.()?.id;
+  }
+  function hookBanner(mod, name = "default") {
+    if (!mod) return;
+    let obj = mod, method = name;
+    for (let i = 0; i < 2 && typeof obj?.[method] === "object"; i++) {
+      obj = obj[method];
+      method = obj?.render ? "render" : "type";
+    }
+    if (typeof obj?.[method] !== "function" || patched.get(obj)?.has(method)) return;
+    const undo = vendetta.patcher.after(method, obj, ([p], root) => {
+      try {
+        if (!enabled || !isElement(root) || p?.isEditing || p?.editable || !ownProfile(p)) return root;
+        if (root.type === React.Fragment && children(root).some(x => x?.type === BannerButton)) return root;
+        bannerHits++;
+        return h(React.Fragment, null, root, h(BannerButton, { key: "qs-banner" }));
+      } catch { return root; }
+    });
+    if (typeof undo === "function") {
+      if (!patched.has(obj)) patched.set(obj, new Set());
+      patched.get(obj).add(method);
+      unpatches.push(undo);
+      bannerReady = true;
+    }
+  }
+  function discover() {
+    for (const name of ["ProfileBanner", "UserProfileBanner", "UserProfileHeader", "YouTabHeader", "UserProfileTabHeader", "UserProfileScreenHeader"]) {
+      try {
+        const mod = metro.findByName?.(name, false);
+        if (!mod) continue;
+        if (name.endsWith("Banner")) hookBanner(mod);
+        else patchMethod(mod, "default", name, /TabHeader/.test(name));
+      } catch {}
+    }
+  }
   function selfProps(props) {
     return props?.isSelf === true || props?.isOwnProfile === true || props?.isCurrentUser === true || props?.isCurrentUserProfile === true || props?.isSelfProfile === true || props?.isViewingOwnProfile === true;
   }
@@ -259,7 +316,7 @@
       const undo = vendetta.patcher.after(method, obj, (args, root) => {
         if (!enabled || !isElement(root)) return root;
         try {
-          const next = insert(root, self || selfProps(args?.[0]));
+          const next = insert(root, self || ownProfile(args?.[0]));
           if (next !== root) headerHits++;
           return next;
         } catch { return root; }
@@ -274,10 +331,17 @@
     const modules = vendetta.metro.modules;
     if (!modules) return;
     const before = matchedPaths.size;
-    for (const id in modules) {
+    for (const id of modules instanceof Map ? modules.keys() : Object.keys(modules)) {
       try {
-        const mod = modules[id];
+        const mod = modules instanceof Map ? modules.get(id) : modules[id];
         const path = mod?.__filePath;
+        if (mod?.isInitialized && !mod.hasError && /(?:^|\/)(?:User)?ProfileBanner\.[jt]sx?$/i.test(path)) {
+          const m = mod.publicModule?.exports;
+          hookBanner(m);
+          hookBanner(m, "ProfileBanner");
+          hookBanner(m, "UserProfileBanner");
+          continue;
+        }
         const info = pathInfo(path);
         if (!info || !mod.isInitialized || mod.hasError) continue;
         const exports = mod.publicModule?.exports;
@@ -307,14 +371,14 @@
           if (typeof undo === "function") { unpatches.push(undo); nativeFeature = true; }
         } catch {}
       }
-      scan(); scanTimer = setInterval(scan, 6000);
+      discover(); scan(); scanTimer = setInterval(scan, 3000);
     },
     onUnload() {
       enabled = false; nativeFeature = false;
       if (scanTimer !== null) clearInterval(scanTimer);
       scanTimer = null;
       while (unpatches.length) { try { unpatches.pop()(); } catch {} }
-      matchedPaths.clear(); patched = new WeakMap(); headerHits = 0; changes();
+      matchedPaths.clear(); patched = new WeakMap(); headerHits = 0; bannerHits = 0; bannerReady = false; changes();
     },
     settings: Settings
   };

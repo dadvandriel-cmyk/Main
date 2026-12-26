@@ -1,4 +1,4 @@
-# QuickSwitch 0.3 for Android
+# QuickSwitch 0.4 for Android
 
 Install or update this external plugin in Endcord Mobile Next using the directory URL below.
 
@@ -6,7 +6,7 @@ Install or update this external plugin in Endcord Mobile Next using the director
 https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/QuickSwitch/
 ```
 
-Disable the previous preview and update in place. Restart Discord, open your own profile, then reopen it after a few seconds if the header loaded late. Look to the right of the X and unread count for a person icon. QuickSwitch settings provide the same menu if the header is incompatible.
+Disable the previous preview and update in place. Restart Discord, open your own profile, then reopen it after a few seconds if the header loaded late. Version 0.4 also tries an absolute button over your own profile banner when no inline button mounts. Its position depends on the Android status bar. Look to the right of the X and unread count for a person icon. QuickSwitch settings provide the same menu if the header is incompatible.
 
 ## Behavior
 
