@@ -1,0 +1,16 @@
+{
+  "spec": 1,
+  "name": "Minecraft",
+  "description": "Minecraft by CraftronGaming",
+  "main": {
+    "ggsans-Normal": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggsans-NormalItalic": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggsans-Medium": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggsans-MediumItalic": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggsans-Semibold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggsans-Bold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggsans-ExtraBold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggmono-Normal": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf",
+    "ggmono-Bold": "https://raw.githubusercontent.com/dadvandriel-cmyk/Main/main/Minecraft/Minecraft.ttf"
+  }
+}
