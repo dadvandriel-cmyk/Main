@@ -5,8 +5,8 @@
   const {View,Text,Animated,ScrollView,Switch,Pressable}=N;
   const h=R.createElement, prefs=plugin.storage;
   const enabled=k=>prefs[k]!==false;
-  const accents=["#87ecce","#b6a2ff","#8dcbff","#ffadbc"];
-  const accent=()=>accents[prefs.accent]||accents[0];
+  const accents=["#87ecce","#b6a2ff","#8dcbff","#ffadbc","#b8b8b8"];
+  const accent=()=>accents[prefs.accent]||accents[4];
   const undo=[],listeners=new Set(),hits=new Set();
   let active=false,hidden=false,restore,scanTimer,patched=new WeakMap(),seen=new WeakSet();
   const notify=()=>{for(const fn of listeners)fn();};
@@ -68,7 +68,7 @@
       transform:[{translateY:progress.interpolate({inputRange:[0,1],outputRange:[0,height+10]})}]}},inside(child,outer));
   }
   function Pulse(){
-    return h(View,{style:{height:20,width:20,alignItems:"center",justifyContent:"center",backgroundColor:"#182b2e",borderRadius:10}},
+    return h(View,{style:{height:20,width:20,alignItems:"center",justifyContent:"center",backgroundColor:accent()==="#b8b8b8"?"#303030":"#182b2e",borderRadius:10}},
       h(View,{style:{height:9,width:9,borderRadius:5,backgroundColor:accent()}}));
   }
   const pill=()=>({backgroundColor:"#14171f",borderRadius:24,borderWidth:1,borderColor:"#393f4e",borderLeftWidth:3,borderLeftColor:accent(),overflow:"hidden"});
@@ -189,11 +189,11 @@
         option("notices","Notification pills","Restyle supported Discord banners and toasts."),
         option("motion","Animations","Slide and fade the bar and banners.")),
       h(View,{style:card},text("Accent color"),h(View,{style:{...row,marginTop:12,justifyContent:"space-around"}},
-        ...accents.map((c,i)=>h(Pressable,{key:c,accessibilityRole:"button",accessibilityLabel:["Mint","Lavender","Sky","Rose"][i],accessibilityState:{selected:accent()===c},
+        ...accents.map((c,i)=>h(Pressable,{key:c,accessibilityRole:"button",accessibilityLabel:["Mint","Lavender","Sky","Rose","Grey"][i],accessibilityState:{selected:accent()===c},
           onPress:()=>{prefs.accent=i;notify();update();preview();},style:{width:44,height:44,borderRadius:22,alignItems:"center",justifyContent:"center",backgroundColor:c}},
           text(c===accent()?"✓":"",{fontSize:20,color:"#101218"}))))),
       action("Rescan screens",()=>{scan(true);show();update();}),
-      text("GhostUI 1.0  •  Seen: "+([...hits].join(", ")||"no matching screens yet"),hint),
+      text("GhostUI 1.1  •  Seen: "+([...hits].join(", ")||"no matching screens yet"),hint),
       text("Uses Discord’s existing notices. Android system notifications stay unchanged.",{...hint,marginTop:10}));
   }
   return {

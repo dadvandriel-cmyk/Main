@@ -35,9 +35,14 @@ assert.equal(card.props.onPress,tap);assert.equal(card.props.children,"Existing 
 const toast=Object.freeze({text:"Saved"});
 assert.equal(typeof toasts.open("1",toast).icon,"function");
 const icon={text:"Done",icon:tap};assert.equal(toasts.open("2",icon),icon);
-const opts=[];
-function walk(x){if(Array.isArray(x))return x.forEach(walk);if(!x?.props)return;if(x.type==="Switch")opts.push(x);walk(x.props.children);}
+const opts=[],swatches={};
+function walk(x){if(Array.isArray(x))return x.forEach(walk);if(!x?.props)return;if(x.props.accessibilityState)swatches[x.props.accessibilityLabel]=x.props;if(x.type==="Switch")opts.push(x);walk(x.props.children);}
 walk(plugin.settings());assert.equal(opts.length,3);
+assert.equal(swatches.Grey.accessibilityState.selected,true);
+assert.equal(card.props.style[1].borderLeftColor,"#b8b8b8");
+swatches.Mint.onPress();assert.equal(storage.accent,0);
+assert.equal(n.type(n.props).props.children.props.style[1].borderLeftColor,"#87ecce");
+swatches.Grey.onPress();assert.equal(storage.accent,4);
 opts[0].props.onValueChange(false);assert.equal(draw().type,"View");
 opts[1].props.onValueChange(false);assert.equal(n.type(n.props).type,"View");assert.equal(toasts.open("3",toast),toast);
 plugin.onUnload();assert.equal(nav.default,original);assert.equal(scan,null);assert.equal(timer,null);
