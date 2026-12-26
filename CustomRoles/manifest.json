@@ -1,0 +1,11 @@
+{
+  "name": "CustomRoles",
+  "description": "Create local cosmetic roles with custom names, colors, icons and chat tags. No server permissions change.",
+  "authors": [
+    {
+      "name": "Korv"
+    }
+  ],
+  "main": "index.js",
+  "hash": "e98f87d66ecd84fba121e9db4fd20a4053ac8bf5b23e0a46063defc3cf37a442"
+}
