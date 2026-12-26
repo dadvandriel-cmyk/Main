@@ -6,7 +6,60 @@
   const h=R.createElement, prefs=plugin.storage;
   const enabled=k=>prefs[k]!==false;
   const accents=["#87ecce","#b6a2ff","#8dcbff","#ffadbc","#b8b8b8"];
-  const accent=()=>accents[prefs.accent]||accents[4];
+  function hex(value){
+    const digits=String(value??"").trim().replace(/^#/,"");
+    return /^[a-f0-9]{6}$/i.test(digits)?"#"+digits.toLowerCase():null;
+  }
+  const accent=()=>hex(prefs.customColor)||accents[prefs.accent]||accents[4];
+  function rgb([hue,s,v]){
+    const x=(hue%360)/60,k=Math.floor(x),f=x-k;
+    const a=v*(1-s),b=v*(1-s*f),c=v*(1-s*(1-f));
+    const channels=[[v,c,a],[b,v,a],[a,v,c],[a,b,v],[c,a,v],[v,a,b]][k];
+    return "#"+channels.map(n=>Math.round(n*255).toString(16).padStart(2,"0")).join("");
+  }
+  function hsv(color){
+    const [r,g,b]=color.slice(1).match(/../g).map(v=>parseInt(v,16)/255);
+    const v=Math.max(r,g,b),d=v-Math.min(r,g,b);
+    const hue=!d?0:v===r?(g-b)/d:v===g?(b-r)/d+2:(r-g)/d+4;
+    return [(hue*60+360)%360,v?d/v:0,v];
+  }
+  function readable(color){
+    const [r,g,b]=color.slice(1).match(/../g).map(v=>parseInt(v,16));
+    return .299*r+.587*g+.114*b<125?"#e9edf6":color;
+  }
+  function Rail({index,values,change}){
+    const width=R.useRef(0);
+    const name=["Hue","Saturation","Brightness"][index],max=index===0?360:1;
+    const ratio=values[index]/max;
+    const set=x=>{
+      const next=values.slice();
+      next[index]=Math.min(1,Math.max(0,x))*max;
+      change(next);
+    };
+    const drag=e=>{if(width.current>0&&Number.isFinite(e.nativeEvent.locationX))set(e.nativeEvent.locationX/width.current);};
+    const amount=index===0?Math.round(values[0])+"°":Math.round(ratio*100)+"%";
+    return h(View,{style:{marginTop:8}},
+      h(View,{style:{flexDirection:"row",justifyContent:"space-between"}},
+        h(Text,{style:{color:"#d5dae5",fontSize:13}},name),
+        h(Text,{style:{color:"#d5dae5",fontSize:13}},amount)),
+      h(View,{accessible:true,accessibilityRole:"adjustable",accessibilityLabel:name,
+        accessibilityValue:{min:0,max:100,now:Math.round(ratio*100),text:amount},
+        accessibilityActions:[{name:"increment"},{name:"decrement"}],
+        onAccessibilityAction:e=>set(ratio+(e.nativeEvent.actionName==="increment" ? 0.01 : -0.01)),
+        style:{height:40,justifyContent:"center"},onLayout:e=>{width.current=e.nativeEvent.layout.width;},
+        onStartShouldSetResponder:()=>true,onResponderTerminationRequest:()=>false,
+        onResponderGrant:drag,onResponderMove:drag,
+        },
+        h(View,{pointerEvents:"none",style:{height:18,flexDirection:"row",borderRadius:9,overflow:"hidden"}},
+          ...Array.from({length:60},(_,i)=>{
+            const x=i/59;
+            const color=rgb(index===0?[360*x,1,1]:index===1?[values[0],x,1]:[values[0],values[1],x]);
+            return h(View,{key:i,style:{flex:1,backgroundColor:color}});
+          })),
+        h(View,{pointerEvents:"none",style:{position:"absolute",left:ratio*100+"%",marginLeft:-12,width:24,height:24,
+          borderWidth:3,borderColor:"#fff",borderRadius:12,backgroundColor:rgb(values),elevation:3}})));
+  }
+
   const undo=[],listeners=new Set(),hits=new Set();
   let active=false,hidden=false,restore,scanTimer,patched=new WeakMap(),seen=new WeakSet();
   const notify=()=>{for(const fn of listeners)fn();};
@@ -68,7 +121,7 @@
       transform:[{translateY:progress.interpolate({inputRange:[0,1],outputRange:[0,height+10]})}]}},inside(child,outer));
   }
   function Pulse(){
-    return h(View,{style:{height:20,width:20,alignItems:"center",justifyContent:"center",backgroundColor:accent()==="#b8b8b8"?"#303030":"#182b2e",borderRadius:10}},
+    return h(View,{style:{height:20,width:20,alignItems:"center",justifyContent:"center",backgroundColor:"#393d48",borderRadius:10}},
       h(View,{style:{height:9,width:9,borderRadius:5,backgroundColor:accent()}}));
   }
   const pill=()=>({backgroundColor:"#14171f",borderRadius:24,borderWidth:1,borderColor:"#393f4e",borderLeftWidth:3,borderLeftColor:accent(),overflow:"hidden"});
@@ -169,6 +222,18 @@
   }
   function Settings(){
     const [,update]=R.useReducer(n=>n+1,0);
+    const [values,setValues]=R.useState(hsv(accent()));
+    const [draft,setDraft]=R.useState(accent().toUpperCase());
+    function change(next){
+      const color=rgb(next);
+      setValues(next);setDraft(color.toUpperCase());
+      if(prefs.customColor!==color){prefs.customColor=color;notify();}
+    }
+    function edit(value){
+      setDraft(value);
+      const color=hex(value);
+      if(color){prefs.customColor=color;setValues(hsv(color));notify();}
+    }
     const [seq,preview]=R.useReducer(n=>n+1,0);
     const text=(s,style)=>h(Text,{style:{fontSize:16,color:"#f3f5fc",fontWeight:"600",...style}},s);
     const hint={color:"#a6adbc",fontSize:13,lineHeight:19,fontWeight:"400"};
@@ -178,22 +243,33 @@
       h(View,{style:{flex:1,paddingRight:12}},text(title),text(desc,{...hint,marginTop:4})),
       h(Switch,{value:enabled(key),accessibilityLabel:title,trackColor:{false:"#474c5e",true:accent()},thumbColor:"#ffffff",
         onValueChange:v=>{prefs[key]=v;show();notify();update();preview();}}));
-    const action=(title,onPress)=>h(Pressable,{accessibilityRole:"button",accessibilityLabel:title,onPress,style:{padding:13,alignItems:"center",backgroundColor:"#272c39",borderRadius:14,marginBottom:10}},text(title,{color:accent()}));
+    const action=(title,onPress)=>h(Pressable,{accessibilityRole:"button",accessibilityLabel:title,onPress,style:{padding:13,alignItems:"center",backgroundColor:"#272c39",borderRadius:14,marginBottom:10}},text(title,{color:readable(accent())}));
     const sample=h(View,{style:{...row,padding:14,backgroundColor:"#252938",borderRadius:12}},
       h(Pulse),h(View,{style:{flex:1,marginLeft:12}},text("New message",{fontSize:15}),text("GhostUI notification preview",hint)),text("now",hint));
-    return h(ScrollView,{style:{backgroundColor:"#101218"},contentContainerStyle:{padding:18,paddingBottom:52}},
-      text("GhostUI",{fontSize:27,fontWeight:"800",marginBottom:6}),text("Navigation & in-app notifications",{...hint,marginBottom:20}),
+    return h(ScrollView,{keyboardShouldPersistTaps:"handled",style:{backgroundColor:"#101218"},contentContainerStyle:{padding:18,paddingBottom:52}},
+      text("GhostUI 1.2",{fontSize:27,fontWeight:"800",marginBottom:6}),text("Navigation & in-app notifications",{...hint,marginBottom:20}),
       h(View,{style:{marginBottom:14}},h(Notice,{key:String(seq),child:sample,preview:true})),
+      h(View,{style:card},
+        h(View,{style:{...row,justifyContent:"space-between"}},
+          text("Accent color"),
+          h(View,{style:{...row,backgroundColor:"#101218",paddingHorizontal:10,borderRadius:12}},
+            h(View,{style:{backgroundColor:accent(),width:22,height:22,borderRadius:6,borderColor:"#757b88",borderWidth:1}}),
+            h(N.TextInput,{accessibilityLabel:"HEX color",value:draft,onChangeText:edit,autoCapitalize:"characters",
+              autoCorrect:false,autoComplete:"off",maxLength:7,selectTextOnFocus:true,
+              onBlur:()=>setDraft(accent().toUpperCase()),style:{color:"#f5f6fb",fontFamily:"monospace",fontSize:15,width:92,padding:8,height:44}}))),
+        !hex(draft)&&text("Enter six hex digits, like #B8B8B8.",{...hint,color:"#ffafbc",marginTop:6}),
+        values[1]===0&&text("Raise saturation for color. Keep it at zero for grey.",{...hint,marginTop:8}),
+        ...[0,1,2].map(index=>h(Rail,{key:index,index,values,change})),
+        h(View,{style:{...row,justifyContent:"space-between",marginTop:5}},
+          text("Saved automatically",hint),
+          h(Pressable,{accessibilityRole:"button",accessibilityLabel:"Reset to grey",onPress:()=>change(hsv("#b8b8b8")),style:{paddingVertical:10}},
+            text("Reset to grey",{fontSize:14,color:"#e5e8f0"})))),
       action("Replay preview",preview),
       h(View,{style:card},option("auto","Auto-hide navigation","Scroll down to hide the bottom bar. Scroll up or pause to bring it back."),
         option("notices","Notification pills","Restyle supported Discord banners and toasts."),
         option("motion","Animations","Slide and fade the bar and banners.")),
-      h(View,{style:card},text("Accent color"),h(View,{style:{...row,marginTop:12,justifyContent:"space-around"}},
-        ...accents.map((c,i)=>h(Pressable,{key:c,accessibilityRole:"button",accessibilityLabel:["Mint","Lavender","Sky","Rose","Grey"][i],accessibilityState:{selected:accent()===c},
-          onPress:()=>{prefs.accent=i;notify();update();preview();},style:{width:44,height:44,borderRadius:22,alignItems:"center",justifyContent:"center",backgroundColor:c}},
-          text(c===accent()?"✓":"",{fontSize:20,color:"#101218"}))))),
       action("Rescan screens",()=>{scan(true);show();update();}),
-      text("GhostUI 1.1  •  Seen: "+([...hits].join(", ")||"no matching screens yet"),hint),
+      text("GhostUI 1.2  •  Seen: "+([...hits].join(", ")||"no matching screens yet"),hint),
       text("Uses Discord’s existing notices. Android system notifications stay unchanged.",{...hint,marginTop:10}));
   }
   return {

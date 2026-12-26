@@ -6,7 +6,7 @@ const React={createElement:h,isValidElement:e=>!!e?.type,cloneElement:(e,p)=>({.
  useState:x=>[x,()=>{}],useRef:current=>({current}),useReducer:()=>[0,()=>{}],useEffect:()=>{}};
 const Animated={View:"Animated",Value:class{interpolate(x){return x}}};
 const ScrollView=class ScrollView{};
-const ReactNative={ScrollView,Animated,StyleSheet:{flatten:s=>s},Switch:"Switch",View:"View",Text:"Text",Pressable:"Pressable"};
+const ReactNative={TextInput:"TextInput",ScrollView,Animated,StyleSheet:{flatten:s=>s},Switch:"Switch",View:"View",Text:"Text",Pressable:"Pressable"};
 const mods=new Map();
 function add(name,fn){const exports={default:fn};mods.set(name,{__filePath:"modules/test/"+name+".tsx",publicModule:{exports},isInitialized:true});return exports;}
 let calls=0,timer,scan;
@@ -35,15 +35,39 @@ assert.equal(card.props.onPress,tap);assert.equal(card.props.children,"Existing 
 const toast=Object.freeze({text:"Saved"});
 assert.equal(typeof toasts.open("1",toast).icon,"function");
 const icon={text:"Done",icon:tap};assert.equal(toasts.open("2",icon),icon);
-const opts=[],swatches={};
-function walk(x){if(Array.isArray(x))return x.forEach(walk);if(!x?.props)return;if(x.props.accessibilityState)swatches[x.props.accessibilityLabel]=x.props;if(x.type==="Switch")opts.push(x);walk(x.props.children);}
+const opts=[],controls={};
+function walk(x){
+ if(Array.isArray(x))return x.forEach(walk);
+ if(!x?.props)return;
+ if(x.type?.name==="Rail")return walk(x.type(x.props));
+ if(x.props.accessibilityLabel)controls[x.props.accessibilityLabel]=x.props;
+ if(x.type==="Switch")opts.push(x);
+ walk(x.props.children);
+}
 walk(plugin.settings());assert.equal(opts.length,3);
-assert.equal(swatches.Grey.accessibilityState.selected,true);
 assert.equal(card.props.style[1].borderLeftColor,"#b8b8b8");
-swatches.Mint.onPress();assert.equal(storage.accent,0);
-assert.equal(n.type(n.props).props.children.props.style[1].borderLeftColor,"#87ecce");
-swatches.Grey.onPress();assert.equal(storage.accent,4);
+storage.accent=0;
+const color=()=>n.type(n.props).props.children.props.style[1].borderLeftColor;
+assert.equal(color(),"#87ecce");
+const edit=controls["HEX color"].onChangeText;
+for(const hex of ["#000000","#ffffff","#1234af","#ff00dd","#808080"]){
+ edit(hex.toUpperCase());assert.equal(color(),hex);
+}
+edit("xyz");assert.equal(color(),"#808080");
+edit("ff0000");assert.equal(color(),"#ff0000");
+walk(plugin.settings());
+const drag=(name,x)=>{
+ const slider=controls[name];
+ slider.onLayout({nativeEvent:{layout:{width:300}}});
+ slider.onResponderMove({nativeEvent:{locationX:x}});
+ walk(plugin.settings());
+};
+drag("Hue",100);assert.equal(color(),"#00ff00");
+drag("Saturation",0);assert.equal(color(),"#ffffff");
+drag("Brightness",150);assert.equal(color(),"#808080");
+drag("Brightness",-50);assert.equal(color(),"#000000");
+controls["Reset to grey"].onPress();assert.equal(color(),"#b8b8b8");
 opts[0].props.onValueChange(false);assert.equal(draw().type,"View");
 opts[1].props.onValueChange(false);assert.equal(n.type(n.props).type,"View");assert.equal(toasts.open("3",toast),toast);
 plugin.onUnload();assert.equal(nav.default,original);assert.equal(scan,null);assert.equal(timer,null);
-console.log("Passed manifest, scroll direction, restore, late banners, press handlers, original previews, toggles, toasts and cleanup.");
+console.log("Passed color picker, legacy colors, HEX, sliders, reset, manifest, scroll direction, restore, late banners, press handlers, original previews, toggles, toasts and cleanup.");

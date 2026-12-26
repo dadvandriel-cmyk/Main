@@ -1,7 +1,7 @@
 {
   "name": "GhostUI",
-  "description": "Auto-hide bottom navigation and style Discord’s in-app notifications with animated accent pills.",
+  "description": "1.2 • Full accent color picker, HEX input, animated notification pills and auto-hiding navigation.",
   "authors": [{"name": "GhostUI"}],
   "main": "index.js",
-  "hash": "59e7b115a9d1620a62ccef0a2af2e8902edbd664dffba035acc5a71d36da3e71"
+  "hash": "a1c46584dd9d72eb542e72d147d08ce6d03302c475baff7c9ae38d76c0c25a3e"
 }
