@@ -1,7 +1,7 @@
 {
   "name": "QuickSwitch",
-  "description": "0.7 • Open Discord’s own account screens from Settings.",
+  "description": "0.8 • Open Discord’s own account screens from Settings.",
   "authors": [{ "name": "QuickSwitch" }],
   "main": "index.js",
-  "hash": "20425bb1d70c114561c4d4f840eaf7d95cc9bb68031e76a31763fb0660162b7b"
+  "hash": "a120d4b04e72bad56774e72c15571a599542ec2b1e5b6f26a4377b6ee2c03128"
 }

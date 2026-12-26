@@ -44,10 +44,55 @@
       if (typeof mod?.[name] === "function") return mod[name].bind(mod);
     }
   }
+  // Endcord's showSheet contract: a component module promise, key and props.
+  const sheetName = /^(?:User|Mobile)?(?:MultiAccount(?:Switcher|Selector)?|AccountSwitcher|SwitchAccounts?|ManageAccounts|AddAccount)(?:ActionSheet|BottomSheet|Sheet)$/;
+  const sheetKeys = new Set();
+  function findSheets() {
+    const found = {};
+    const host = lookup("openLazy", "hideActionSheet");
+    if (typeof host?.openLazy !== "function") return found;
+    function consider(name, component) {
+      if (!sheetName.test(name) || !(typeof component === "function" ||
+          (typeof component === "object" && component?.$$typeof))) return;
+      const kind = name.includes("AddAccount") ? "add" : "choose";
+      if (found[kind]) return;
+      const key = "QuickSwitch-" + kind;
+      found[kind] = () => {
+        sheetKeys.add(key);
+        return host.openLazy(Promise.resolve({ default: component }), key, {});
+      };
+    }
+    const mods = metro.modules;
+    if (mods) {
+      const entries = typeof mods.values === "function" ? mods.values() : Object.values(mods);
+      for (const mod of entries) {
+        try {
+          if (!mod?.isInitialized || mod.hasError) continue;
+          const file = mod.__filePath || "";
+          if (!/account/i.test(file)) continue;
+          const exp = mod.publicModule?.exports;
+          if (!exp) continue;
+          const base = file.split("/").pop().replace(/(?:\.native)?\.[jt]sx?$/, "");
+          consider(base, exp.default ?? exp);
+          for (const name of Object.keys(exp)) if (sheetName.test(name)) consider(name, exp[name]);
+        } catch {}
+      }
+    }
+    if (!found.choose) {
+      for (const name of ["AccountSwitcherActionSheet", "MultiAccountActionSheet", "SwitchAccountActionSheet", "AccountSwitcherBottomSheet", "AccountSwitcherSheet"]) {
+        try { consider(name, metro.findByName?.(name)); } catch {}
+        if (found.choose) break;
+      }
+    }
+    return found;
+  }
   function actions() {
+    const choose = nativeScreen("choose") || action(["openAccountSwitcher", "showAccountSwitcher", "openAccountSwitcherModal", "openMultiAccountModal", "showAccountSwitcherActionSheet", "openAccountSwitcherActionSheet", "openAccountSwitcherSheet", "showMultiAccountActionSheet"]);
+    const add = nativeScreen("add") || action(["openAddAccountModal", "openAddAccountSheet", "showAddAccountModal", "openAddAccountFlow", "openAddAccountActionSheet"]);
+    const sheets = choose && add ? {} : findSheets();
     return {
-      choose: nativeScreen("choose") || action(["openAccountSwitcher", "showAccountSwitcher", "openAccountSwitcherModal", "openMultiAccountModal", "showAccountSwitcherActionSheet"]),
-      add: nativeScreen("add") || action(["openAddAccountModal", "openAddAccountSheet", "showAddAccountModal", "openAddAccountFlow"]),
+      choose: choose || sheets.choose, add: add || sheets.add,
+      sheet: Boolean(sheets.choose || sheets.add),
       switchUser: action(["switchAccountById", "switchToAccountById"])
     };
   }
@@ -65,7 +110,8 @@
       };
     }, []);
     const { users, current } = accounts();
-    const api = actions();
+    const [scan, rescan] = React.useReducer(n => n + 1, 0);
+    const api = React.useMemo(actions, [scan, current, users.length]);
 
     async function run(id, chooserOnly = false) {
       if (pending || !enabled) return;
@@ -99,7 +145,10 @@
       api.add && button("+  Add Account", () => run()),
       api.choose && button("Open Discord account switcher", () => run(null, true)),
 
-      !api.add && !api.choose && label("No Discord sign-in screen detected. Check the arrow beside your profile name for Add Account.", { margin: 10, lineHeight: 18 }),
+      !api.add && !api.choose && label("No compatible Discord menu found. Open the arrow next to your profile name, then return here and rescan.", { margin: 10, lineHeight: 18 }),
+      button("Rescan Discord menus", () => { setError(""); rescan(); }),
+      label((api.sheet ? "Account sheet found" : api.choose || api.add ? "Account screen or action found" : "No account menu") +
+        " • " + users.length + " visible • Scan " + (scan + 1), { margin: 10 }),
       !!error && label(error, { margin: 10, color: "#ffb5ad", lineHeight: 18 }));
   }
   const ID = "QUICKSWITCH_ACCOUNTS";
@@ -113,7 +162,7 @@
       const nav = ref?.current ?? ref ?? metro.common.navigation;
       if (!nav?.navigate) return;
       const match = kind === "add" ? /^(?:user)?addaccount(?:screen|modal)?$/ :
-        /^(?:user)?(?:accountswitcher|switchaccounts?|manageaccounts|multiaccountswitcher)(?:screen|modal|sheet)?$/;
+        /^(?:user)?(?:accountswitcher|switchaccounts?|manageaccounts|multiaccountswitcher|multiaccount)(?:screen|modal|sheet|actionsheet|bottomsheet)?$/;
       const accepts = name => typeof name === "string" && match.test(name.replace(/[_ -]/g, "").toLowerCase());
       let state = nav.getRootState?.() ?? nav.getState?.();
       for (let depth = 0; state && depth < 12; depth++) {
@@ -209,7 +258,7 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label("QuickSwitch 0.7 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
+      h(Panel), label("QuickSwitch 0.8 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
   }
   let timer;
   return {
@@ -233,6 +282,10 @@
     },
     onUnload() {
       enabled = false;
+      for (const key of sheetKeys) {
+        try { lookup("openLazy", "hideActionSheet")?.hideActionSheet(key); } catch {}
+      }
+      sheetKeys.clear();
       if (timer != null) clearInterval(timer);
       while (unpatches.length) { try { unpatches.pop()(); } catch {} }
       try { removeRow(lastSections); } catch {}
