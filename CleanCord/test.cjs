@@ -1,0 +1,47 @@
+const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
+const src=fs.readFileSync(__dirname+"/index.js","utf8");
+assert.equal(require("node:crypto").createHash("sha256").update(src).digest("hex"),require("./manifest.json").hash);
+const h=(type,p,...children)=>({type,props:{...p,children}}),storage={};
+const React={createElement:h,Fragment:"Fragment",isValidElement:x=>!!x?.props,cloneElement:(a,p)=>({...a,props:{...a.props,...p}}),useReducer:()=>[0,()=>{}]};
+const ReactNative=Object.fromEntries(["View","Text","ScrollView","Pressable","Switch"].map(k=>[k,k]));
+const modules={};
+function mod(name,fn){const exports={default:fn};modules[name]={isInitialized:true,__filePath:"modules/user_profile/native/"+name+".tsx",publicModule:{exports}};return exports;}
+const row=label=>h("Button",{accessibilityLabel:label});
+const panel=mod("UserProfileScreen",()=>h("View",{},...["Shop","Quests","600 Orbs","Nitro","Settings","Manage Subscription","Privacy","Edit Profile"].map(row)));
+const status=mod("StatusIndicator",p=>h("Icon",p));
+const avatar=mod("Avatar",p=>h("Avatar",p));
+const chat=mod("ChatInputActions",{type:()=>h("View",{},...["Apps","Gift","Thread","Attachments","Emoji"].map(row))});
+const ad=mod("UserProfileUpsellCardV2",()=>h("Ad"));
+const original=panel.default;
+let timer;
+const patcher={};
+for(const method of ["before","after"])patcher[method]=(key,obj,cb)=>{
+ const old=obj[key];obj[key]=(...args)=>{if(method==="before")cb(args);const out=old(...args);return method==="after"?cb(args,out):out;};
+ return ()=>obj[key]=old;
+};
+const lists={createList:c=>c.sections};
+const plugin=vm.runInNewContext(src,{vendetta:{metro:{modules,findByProps:n=>lists,common:{React,ReactNative}},patcher,plugin:{storage}},setInterval:f=>timer=f,clearInterval:()=>timer=null});
+const labels=node=>Array.from(node.props.children,n=>n.props.accessibilityLabel);
+plugin.onLoad();plugin.onLoad();
+const config={sections:[{settings:["ACCOUNT","GET_NITRO","SUBSCRIPTIONS","BILLING","PRIVACY","QUICKSWITCH_ACCOUNTS"]}]};
+assert.deepEqual(lists.createList(config)[0].settings,["ACCOUNT","SUBSCRIPTIONS","BILLING","PRIVACY","QUICKSWITCH_ACCOUNTS"]);
+assert.equal(config.sections[0].settings.length,6);
+assert.deepEqual(labels(panel.default()),["Settings","Manage Subscription","Privacy","Edit Profile"]);
+assert.deepEqual(labels(chat.default.type()),["Apps","Thread","Attachments","Emoji"]);
+assert.equal(ad.default().type,"Fragment");
+const p=Object.freeze({status:"dnd",isMobile:true});
+assert.equal(avatar.default(p).props.isMobile,false);
+assert.equal(p.isMobile,true);
+assert.equal(status.default(p).props.style[1].backgroundColor,"#f23f43");
+assert.equal(status.default({status:"unknown"}).type,"Icon");
+const switches=[];
+function walk(n){if(n?.type==="Switch")switches.push(n);n?.props?.children?.forEach(walk);}
+walk(plugin.settings());assert.equal(switches.length,7);
+switches[0].props.onValueChange(false);assert.equal(status.default(p).type,"Icon");
+storage.shop=false;assert.equal(labels(panel.default())[0],"Shop");
+storage.apps=true;assert.deepEqual(labels(chat.default.type()),["Thread","Attachments","Emoji"]);
+const late=mod("QuestBar",()=>h("Quest"));timer();assert.equal(late.default().type,"Fragment");
+plugin.onUnload();assert.equal(panel.default,original);assert.equal(timer,null);
+assert.equal(labels(panel.default()).length,8);assert.equal(late.default().type,"Quest");
+plugin.onLoad();assert.equal(labels(panel.default())[0],"Shop");plugin.onUnload();
+console.log("Passed: manifest, seven controls, presence, profile, upsell, chat, late load, unload and preferences.");
