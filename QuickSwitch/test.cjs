@@ -24,110 +24,51 @@ const React = { Fragment: "Fragment",
 };
 const ReactNative = Object.fromEntries(["View", "Text", "Pressable", "TextInput", "ScrollView", "Modal"].map(key => [key, key]));
 const h = React.createElement;
-const nativeHeader = { default: () => h("View", { style: { flexDirection: "row" } },
-  h("Pressable", { accessibilityLabel: "Close", onPress() {} }, h("Text", null, "X")),
-  h("Text", { testID: "unreadBadge" }, "67"),
-  h("Pressable", { accessibilityLabel: "Settings", onPress() {} })) };
-const genericHeader = { default: () => h("View", { style: { flexDirection: "row" } },
-  h("Pressable", { accessibilityLabel: "Close", onPress() {} })) };
-const slotHeader = { default: () => h("View", { leading: h("Pressable", { accessibilityLabel: "Close", onPress() {} }) }) };
-const moduleOf = (path, exports) => ({ __filePath: path, isInitialized: true, publicModule: { exports } });
-const modules = {
-  1: moduleOf("modules/user_profile/native/UserProfileHeader.tsx", nativeHeader),
-  2: moduleOf("modules/user_profile/native/UserProfileScreen.tsx", genericHeader),
-  3: moduleOf("modules/you_tab/native/YouTabHeader.tsx", slotHeader)
+let page, opened = 0, current = { ACCOUNT: {} }, timer;
+const api = {
+  get SETTING_RENDERER_CONFIG() { return {...current}; },
+  createList: config => config.sections.slice(),
+  getRootNavigationRef: () => ({ navigate(name, params) {
+    assert.equal(name, "VendettaCustomPage"); page = params;
+  } })
 };
-const patcher = { after(key, object, callback) {
-  const original = object[key];
-  object[key] = (...args) => callback(args, original(...args));
-  return () => { object[key] = original; };
-} };
-let timer;
-const me = { id: '1', username: 'testA' }, other = { id: '2', username: 'testB' };
-const stores = { UserStore: {getCurrentUser: () => me}, MultiAccountStore: {getValidUsers: () => [me, other]} };
-const calls = [];
-const api = { getCanUseMultiAccountMobile: () => false, switchAccount: id => calls.push(id), openAddAccountModal: () => calls.push('add') };
-const findByStoreName = n => stores[n];
-const findByProps = (...keys) => keys.every(k => k in api) ? api : null;
-const plugin = vm.runInNewContext(source, {
-  vendetta: { metro: { findByStoreName, findByProps, common: { React, ReactNative }, modules }, patcher },
-  setInterval: cb => { timer = cb; return 1; }, clearInterval: () => { timer = null; }
-});
-function flatten(node) {
-  if (Array.isArray(node)) return node.flatMap(flatten);
-  if (node == null || typeof node !== "object") return [];
-  if (typeof node.type === "function") return flatten(node.type(node.props));
-  return [node, ...(node.props?.children || []).flatMap(flatten)];
-}
-let nodes;
-function render() { cursor = 0; nodes = flatten(plugin.settings()); }
-function find(label) { return nodes.find(n => n.props.accessibilityLabel === label); }
-function text(value) { return nodes.some(n => n.type === "Text" && n.props.children.includes(value)); }
-function press(label) {
-  const button = find(label);
-  assert.ok(button, "Missing " + label);
-  button.props.onPress();
-  render();
-}
-function action(title) {
-  const button = nodes.find(n => n.type === "Pressable" && flatten(n).some(x => x.type === "Text" && x.props.children.includes(title)));
-  assert.ok(button, "Missing action " + title);
-  assert.ok(!button.props.disabled);
-  button.props.onPress();
-  render();
-}
+const original = Object.getOwnPropertyDescriptor(api, "SETTING_RENDERER_CONFIG").get;
+const stores = { UserStore: {getCurrentUser: () => ({id:"1",username:"one"})} };
+const metro = { common:{React,ReactNative}, findByStoreName:n=>stores[n], findByProps:(...keys)=>keys.every(k=>k in api)?api:null };
+const patcher = { before(k,obj,fn) {
+  const prior=obj[k]; obj[k]=(...args)=>{fn(args); return prior(...args);}; return ()=>{obj[k]=prior;};
+}};
+const plugin = vm.runInNewContext(source,{vendetta:{metro,patcher},setInterval:fn=>timer=fn,clearInterval:()=>timer=null});
+const sections = [{settings:["AccountSwitcher"]},{settings:["ACCOUNT"]}];
 plugin.onLoad();
-assert.ok(timer);
-const injected = nativeHeader.default();
-assert.equal(injected.props.children.length, 4);
-assert.equal(injected.props.children[0].props.accessibilityLabel, "Close");
-assert.equal(injected.props.children[1].props.testID, "unreadBadge");
-assert.equal(injected.props.children[2].key, "quickswitch-native-header");
-assert.equal(injected.props.children[3].props.accessibilityLabel, "Settings");
-assert.equal(genericHeader.default().props.children.length, 1, "other profile with no badge is untouched");
-assert.equal(genericHeader.default({ isSelf: true }).props.children.length, 2, "self profile without badge still supported");
-assert.equal(slotHeader.default().props.leading.props.children[1].key, "quickswitch-native-header");
-const late = { default: nativeHeader.default };
-modules[4] = moduleOf("modules/user_profile/native/UserProfileToolbar.tsx", late);
-timer();
-assert.equal(late.default().props.children.length, 4, "nested patch does not add a duplicate");
-
-(async () => {
-  assert.equal(api.getCanUseMultiAccountMobile(), true);
-  render();
-  assert.ok(find('@testA').props.disabled);
-  await find('@testB').props.onPress();
-  await find('+  Add Account').props.onPress();
-  assert.deepEqual(calls, ['2','add']);
-  state.length = 0;
-  function header() { cursor = 0; nodes = flatten(injected.props.children[2].type()); }
-  header(); find("QuickSwitch accounts").props.onPress(); header();
-  assert.ok(nodes.some(n => n.type === "Modal"));
-  delete api.switchAccount; delete api.openAddAccountModal;
-  api.openAccountSwitcher = () => calls.push('chooser');
-  header();
-  await find('@testB').props.onPress();
-  assert.deepEqual(calls, ['2','add','chooser']);
-  header(); assert.ok(!nodes.some(n => n.type === "Modal"));
-  delete api.openAccountSwitcher;
-  state.length = 0; render(); await find('+  Add Account').props.onPress(); render();
-  assert.ok(nodes.some(n => String(n.props.children).includes('arrow beside')));
-  const banner = { default: { type: () => h("Image", {}) } };
-  modules[5] = moduleOf("modules/user_profile/native/UserProfileBanner.tsx", banner);
-  timer();
-  assert.equal(banner.default.type({user: other}).type, "Image");
-  assert.equal(banner.default.type({user: me, isEditing: true}).type, "Image");
-  const own = banner.default.type({user: me});
-  assert.equal(own.type, "Fragment");
-  state.length = 0; cursor = 0;
-  nodes = flatten(own);
-  assert.ok(find("QuickSwitch accounts"));
-  assert.equal(nodes.find(n => n.props.style?.position === "absolute").props.style.left, 66);
-  plugin.onUnload();
-  assert.equal(banner.default.type({user: me}).type, "Image");
-  assert.equal(api.getCanUseMultiAccountMobile(), false);
-  assert.equal(timer, null);
-  assert.equal(nativeHeader.default().props.children.length, 3);
-  assert.equal(slotHeader.default().props.leading.type, 'Pressable');
-  console.log('Passed manifest, profile header, accounts, native actions, missing actions and unload tests');
-})().catch(err => { console.error(err); process.exitCode = 1; });
+assert.equal(api.createList({sections})[1].label,"QuickSwitch");
+api.createList({sections});
+assert.equal(sections.length,3);
+assert.equal(api.createList({sections:[{settings:["OTHER"]}]}).length,1);
+current.AccountSwitcher={onPress:()=>opened++};
+const row=api.SETTING_RENDERER_CONFIG[sections[1].settings[0]];
+assert.equal(row.useTitle(),"Account Switcher");
+row.onPress();
+assert.equal(page.render,plugin.settings);
+function buttons(){
+  cursor=0;
+  const panel=page.render().props.children[0];
+  return panel.type({}).props.children.filter(n=>n?.type==="Pressable");
+}
+assert.equal(buttons()[0].props.disabled,true);
+assert.equal(buttons()[1].props.accessibilityLabel,"Open More Alts");
+buttons()[1].props.onPress();
+assert.equal(opened,1);
+delete current.AccountSwitcher;
+assert.equal(buttons().length,1);
+api.openAddAccountModal=()=>opened++;
+buttons()[1].props.onPress();
+assert.equal(opened,2);
+plugin.onUnload();
+assert.equal(sections.length,2);
+assert.equal(Object.getOwnPropertyDescriptor(api,"SETTING_RENDERER_CONFIG").get,original);
+const create=api.createList; delete api.createList;
+plugin.onLoad(); api.createList=create; timer();
+assert.equal(api.createList({sections}).length,3);
+plugin.onUnload();
+console.log("Passed manifest, settings order, deduplication, navigation, manager handoff, native add, lazy loading and unload");

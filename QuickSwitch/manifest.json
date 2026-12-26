@@ -1,7 +1,7 @@
 {
   "name": "QuickSwitch",
-  "description": "0.4 • Real Discord account menu beside the profile close button. Native actions depend on the Android build.",
+  "description": "0.5 • Account Switcher above Account Settings, with optional More Alts handoff.",
   "authors": [{ "name": "QuickSwitch" }],
   "main": "index.js",
-  "hash": "3e41f3b7ac1226936ecc9e226a0f60bfb08e75070a0e483dcb9f9beced774bae"
+  "hash": "55023a5e84766d52392016922ffdab09f6e57d179519166ea68dd126a28d187b"
 }
