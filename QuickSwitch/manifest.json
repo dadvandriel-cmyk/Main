@@ -1,7 +1,7 @@
 {
   "name": "QuickSwitch",
-  "description": "0.5 • Account Switcher above Account Settings, with optional More Alts handoff.",
+  "description": "0.6 • Account Switcher above Account Settings, with optional More Alts handoff.",
   "authors": [{ "name": "QuickSwitch" }],
   "main": "index.js",
-  "hash": "55023a5e84766d52392016922ffdab09f6e57d179519166ea68dd126a28d187b"
+  "hash": "3c1a1b0e39bd9510439138a18f24ea88560525b93294a32f6b89147dc5fa9d10"
 }

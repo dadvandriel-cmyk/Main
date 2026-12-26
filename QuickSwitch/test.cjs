@@ -35,12 +35,17 @@ const api = {
 const original = Object.getOwnPropertyDescriptor(api, "SETTING_RENDERER_CONFIG").get;
 const stores = { UserStore: {getCurrentUser: () => ({id:"1",username:"one"})} };
 const metro = { common:{React,ReactNative}, findByStoreName:n=>stores[n], findByProps:(...keys)=>keys.every(k=>k in api)?api:null };
-const patcher = { before(k,obj,fn) {
+api.getCanUseMultiAccountMobile=()=>false;
+const patcher = { after(k,obj,fn) {
+  const prior=obj[k]; obj[k]=(...args)=>fn(args,prior(...args)); return ()=>{obj[k]=prior;};
+}, before(k,obj,fn) {
   const prior=obj[k]; obj[k]=(...args)=>{fn(args); return prior(...args);}; return ()=>{obj[k]=prior;};
 }};
 const plugin = vm.runInNewContext(source,{vendetta:{metro,patcher},setInterval:fn=>timer=fn,clearInterval:()=>timer=null});
 const sections = [{settings:["AccountSwitcher"]},{settings:["ACCOUNT"]}];
+(async () => {
 plugin.onLoad();
+assert.equal(api.getCanUseMultiAccountMobile(),true);
 assert.equal(api.createList({sections})[1].label,"QuickSwitch");
 api.createList({sections});
 assert.equal(sections.length,3);
@@ -57,14 +62,38 @@ function buttons(){
 }
 assert.equal(buttons()[0].props.disabled,true);
 assert.equal(buttons()[1].props.accessibilityLabel,"Open More Alts");
-buttons()[1].props.onPress();
+await buttons()[1].props.onPress();
 assert.equal(opened,1);
 delete current.AccountSwitcher;
 assert.equal(buttons().length,1);
 api.openAddAccountModal=()=>opened++;
-buttons()[1].props.onPress();
+await buttons()[1].props.onPress();
 assert.equal(opened,2);
+delete api.openAddAccountModal;
+let wrongCalls=0, chooser=0, ids=[];
+api.switchAccount=()=>wrongCalls++;
+api.removeAccount=()=>wrongCalls++;
+stores.MultiAccountStore={getValidUsers:()=>[{id:"2",username:"two"}]};
+current.AccountSwitcher={onPress:()=>wrongCalls++};
+await buttons()[1].props.onPress();
+assert.equal(wrongCalls,0);
+api.switchAccountById=id=>ids.push(id);
+api.openAccountSwitcher=()=>chooser++;
+await buttons()[1].props.onPress();
+assert.equal(chooser,1);
+assert.deepEqual(ids,[]);
+delete api.openAccountSwitcher;
+await buttons()[1].props.onPress();
+assert.deepEqual(ids,["2"]);
+api.switchAccountById=async()=>({success:false});
+await buttons()[1].props.onPress();
+assert.match(state[1],/Discord could not/);
+api.switchAccountById=async()=>{throw Error("private")};
+await buttons()[1].props.onPress();
+assert.match(state[1],/Discord could not/);
+assert.equal(wrongCalls,0);
 plugin.onUnload();
+assert.equal(api.getCanUseMultiAccountMobile(),false);
 assert.equal(sections.length,2);
 assert.equal(Object.getOwnPropertyDescriptor(api,"SETTING_RENDERER_CONFIG").get,original);
 const create=api.createList; delete api.createList;
@@ -72,3 +101,5 @@ plugin.onLoad(); api.createList=create; timer();
 assert.equal(api.createList({sections}).length,3);
 plugin.onUnload();
 console.log("Passed manifest, settings order, deduplication, navigation, manager handoff, native add, lazy loading and unload");
+
+})().catch(err=>{console.error(err);process.exitCode=1;});

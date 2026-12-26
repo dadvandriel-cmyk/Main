@@ -45,14 +45,10 @@
     }
   }
   function actions() {
-    const multi = lookup("switchAccount", "getCanUseMultiAccountMobile")
-      || lookup("switchAccount", "switchAccountToken")
-      || lookup("switchAccount", "removeAccount");
     return {
       choose: action(["openAccountSwitcher", "showAccountSwitcher", "openAccountSwitcherModal", "openMultiAccountModal", "showAccountSwitcherActionSheet"]),
       add: action(["openAddAccountModal", "openAddAccountSheet", "showAddAccountModal", "openAddAccountFlow"]),
-      switchUser: action(["switchAccountById", "switchToAccountById"]) ||
-        (typeof multi?.switchAccount === "function" ? id => multi.switchAccount(id) : null)
+      switchUser: action(["switchAccountById", "switchToAccountById"])
     };
   }
   let pending = false;
@@ -71,20 +67,24 @@
     const { users, current } = accounts();
     const api = React.useMemo(actions, [users.length, current]);
     const more = manager();
-    async function run(id) {
-      if (pending || !enabled || (id && current === id)) return;
-      if (id && !accounts().users.some(u => u.id === id)) return setError("Account list changed. Reopen QuickSwitch.");
-      const direct = id ? api.switchUser : api.add;
-      const fn = direct || api.choose || more;
-      if (!fn) return setError("Discord does not expose that action on this build.");
+    async function run(id, external = false) {
+      if (pending || !enabled) return;
+      const live = accounts();
+      if (id && live.current === id) return;
+      if (id && !live.users.some(u => u.id === id)) return setError("Account list changed. Reopen QuickSwitch.");
+      const native = actions();
+      // A generic switchAccount export has no guaranteed ID-based signature.
+      const direct = id ? native.switchUser : native.add;
+      const fn = external ? manager() : (id ? native.choose || direct : direct || native.choose);
+      if (!fn) return setError("No compatible Discord account action is available.");
       pending = true;
       setError("");
       try {
-        const result = await (id && direct ? fn(id) : fn());
-        if (result === false) throw Error();
+        const result = await (!external && id && fn === direct ? fn(id) : fn());
+        if (result === false || result?.success === false || result?.error) throw Error();
         dismiss();
       } catch {
-        setError("Discord could not open or complete this action. Check your profile menu.");
+        setError(external ? "More Alts could not open." : "Discord could not complete the request. Sign in again through Discord’s own account menu.");
       } finally { pending = false; }
     }
     const button = (title, onPress, active = false, key = title) =>
@@ -97,10 +97,8 @@
       ...users.map(u => button("@" + u.name, () => run(u.id), u.id === current, u.id)),
       !users.length && label("No accounts visible to QuickSwitch.", { margin: 10 }),
       (api.add || api.choose) && button("+  Add Account", () => run()),
-      more && button("Open More Alts", () => {
-        try { more(); } catch { setError("Could not open More Alts."); }
-      }),
-      !api.add && !api.choose && !more && label("Discord has no available Add Account action on this build.", { margin: 10 }),
+      more && button("Open More Alts", () => run(null, true)),
+      !api.add && !api.choose && label("To sign in, tap the arrow beside your Discord profile name and look for Add Account. This build has no direct sign-in shortcut.", { margin: 10, lineHeight: 18 }),
       !!error && label(error, { margin: 10, color: "#ffb5ad", lineHeight: 18 }));
   }
   const ID = "QUICKSWITCH_ACCOUNTS";
@@ -191,7 +189,7 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label("QuickSwitch 0.5 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
+      h(Panel), label("QuickSwitch 0.6 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
   }
   let timer;
   return {
@@ -199,6 +197,14 @@
     onLoad() {
       if (enabled) return;
       enabled = true;
+      // Let Discord present its own mobile sign-in and verification UI.
+      try {
+        const mobile = lookup("getCanUseMultiAccountMobile");
+        if (typeof mobile?.getCanUseMultiAccountMobile === "function" && !mobile.getCanUseMultiAccountMobile()) {
+          const undo = vendetta.patcher.after("getCanUseMultiAccountMobile", mobile, () => true);
+          if (typeof undo === "function") unpatches.push(undo);
+        }
+      } catch {}
       install();
       if (!installed) timer = setInterval(() => {
         install();
