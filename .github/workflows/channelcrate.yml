@@ -1,0 +1,29 @@
+name: ChannelCrate APK
+on:
+  push:
+    paths: ['ChannelCrate/**', '.github/workflows/channelcrate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: gradle testDebugUnitTest assembleDebug --no-daemon
+        working-directory: ChannelCrate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChannelCrate-Android
+          path: ChannelCrate/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
