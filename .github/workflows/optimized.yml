@@ -19,7 +19,7 @@ jobs:
       - name: Compile matching installer and loader
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'platforms;android-34' 'build-tools;34.0.0' 'build-tools;36.0.0' 'build-tools;37.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'platforms;android-34' 'build-tools;34.0.0' 'build-tools;36.0.0' 'build-tools;37.0.0'
           export JDK25="$JAVA_HOME" JDK21="$JAVA_HOME_21_X64" KEY_FILE="$RUNNER_TEMP/one-build.pem"
           openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$KEY_FILE"
           bash build-android.sh
