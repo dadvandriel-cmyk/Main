@@ -1,7 +1,0 @@
-{
-  "name": "GhostUI",
-  "description": "1.3 • Theme-aware in-app notifications, custom colors, shapes, borders and auto-hiding navigation.",
-  "authors": [{"name": "GhostUI"}],
-  "main": "index.js",
-  "hash": "22d26e042f8accf2b396b70c98466b1818bcfb70225fed757f945480bb54718c"
-}

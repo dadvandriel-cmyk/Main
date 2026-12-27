@@ -1,7 +1,0 @@
-{
-  "name": "CleanCord",
-  "description": "Simple presence dots and customizable shortcut, promotion and chat button visibility for Endcord Mobile.",
-  "authors": [{"name": "CleanCord"}],
-  "main": "index.js",
-  "hash": "2424f613e838e8c07eea5fb8aabb4ab3d7606558d6facfeb16b860f13d8bc1c5"
-}
