@@ -1,0 +1,27 @@
+{
+    "format": 1,
+    "sequence": 1798380023,
+    "commit": "346dbc95aab63d1bf0a2b31343de36fb50ffe2ba",
+    "files": {
+        "endcord-installer.apk": {
+            "size": 93349339,
+            "sha256": "3e6006830d0d251adf256690a21d4d255b178b20b43e2e87b1286677906074af"
+        },
+        "endcord-xposed.apk": {
+            "size": 7045110,
+            "sha256": "f712e3ce67f7d25ae77c5069d4d51d6ec9c2eb5870cb257f67996d66ca12e3f1"
+        },
+        "endcord.min.js": {
+            "size": 1825310,
+            "sha256": "71eb565e42be07eed2785e69af9adfb825edfa64e8d1efa4c5342e55d4e8ee3f"
+        },
+        "endcord.v98.hbc": {
+            "size": 3656564,
+            "sha256": "c3bc7732f3c78b65171c674c9ba8a563023e261cbf874f3685b9591d4eb5de49"
+        },
+        "endcord.v99.hbc": {
+            "size": 3625767,
+            "sha256": "b4fc772cd4622ff9a020bce69845173748252eefc39a358765fdc4dfe622835d"
+        }
+    }
+}
