@@ -1,0 +1,161 @@
+diff --git a/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/BundleBootGuard.kt b/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/BundleBootGuard.kt
+index 265889f..0269424 100644
+--- a/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/BundleBootGuard.kt
++++ b/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/BundleBootGuard.kt
+@@ -171,7 +171,7 @@ internal class BundleBootGuard(
+         state = state.copy(loads = state.loads + 1)
+ 
+         val previous = File(previousDir, current.name)
+-        val previousHash = if (previous.isFile) sha256Hex(previous.readBytes()) else null
++        val previousHash = if (!state.cameUp && state.loads > FAILED_LOADS_BEFORE_ROLLBACK && previous.isFile) sha256Hex(previous.readBytes()) else null
+         // Only the bundle the loader itself kept to go back to, never one put in previous/ from elsewhere
+         val trustedPrevious = trusted == null || (previousHash != null && runCatching { trusted?.get() }.getOrNull() == previousHash)
+         if (!state.cameUp && state.loads > FAILED_LOADS_BEFORE_ROLLBACK && previousHash != null && previousHash != hash && trustedPrevious) {
+diff --git a/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeScriptLoader.kt b/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeScriptLoader.kt
+index fbca741..f8ea090 100644
+--- a/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeScriptLoader.kt
++++ b/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeScriptLoader.kt
+@@ -40,6 +40,7 @@ val revengeScriptLoader by tweak {
+ private val refusedPreloadsLogged = ConcurrentHashMap.newKeySet<String>()
+ 
+ private fun runRevengeScripts(scope: InjectorScope, preloadsDir: File, mainScript: File, debuggable: Boolean) {
++    val started = System.nanoTime()
+     val log = scope.tweakLog
+     log.i("Running Endcord custom scripts...")
+ 
+@@ -74,10 +75,10 @@ private fun runRevengeScripts(scope: InjectorScope, preloadsDir: File, mainScrip
+         // A new bundle that didn't come up three times in a row is replaced by the one before it, before it runs again
+         if (RevengeUpdater.hasUsableBundle()) RevengeUpdater.beforeBundleLoad()
+ 
+-        if (RevengeUpdater.hasUsableBundle()) {
++        if (RevengeUpdater.checkAndNoteDownload()) {
+             log.i("Loading downloaded bundle: ${mainScript.absolutePath}")
+             RevengeUpdater.bundleLoaded = true
+-            RevengeUpdater.noteLoaded("downloaded")
++            log.i("Endcord loader to bundle dispatch: ${(System.nanoTime() - started) / 1000} us")
+             scope.runFile(mainScript.absolutePath)
+         } else {
+             log.i("No downloaded bundle that runs on this Discord; falling back to ${RevengeConstants.FALLBACK_BUNDLE_ASSET}")
+diff --git a/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeUpdater.kt b/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeUpdater.kt
+index f931433..2ff67e7 100644
+--- a/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeUpdater.kt
++++ b/android/loader/app/src/main/kotlin/io/github/revenge/xposed/tweaks/RevengeUpdater.kt
+@@ -222,13 +222,36 @@ object RevengeUpdater {
+      * compiled for. After Discord moves to a newer Hermes, the bytecode saved for the old one is as good as missing.
+      * As the published bundle, only one fetched from where that's published ([savedBundleMayRunAsPublished]).
+      */
+-    fun hasUsableBundle(): Boolean {
+-        if (!hasBundle()) return false
++    fun hasUsableBundle(): Boolean = checkBundle(false)
++
++    /** Use the same verified snapshot for the final check and boot confirmation. */
++    fun checkAndNoteDownload(): Boolean = checkBundle(true)
++
++    private fun checkBundle(note: Boolean): Boolean = withBundleLock {
++        if (!hasBundle()) return@withBundleLock false
+         val saved = HermesBytecode.versionOf(bundle)
+-        if (saved != null && saved != bytecodeVersion) return false
+-        if (!loadsPublishedBundle()) return true
+-        return savedBundleMayRunAsPublished(savedSource()?.url, customUrlWaiting()) { isPublishedBundleUrl(it, DEFAULT_BUNDLE_URL) } &&
+-            savedBundleIsSigned()
++        if (saved != null && saved != bytecodeVersion) return@withBundleLock false
++        if (!loadsPublishedBundle()) {
++            if (note) noteLoaded("downloaded")
++            return@withBundleLock true
++        }
++        val allowed = savedBundleMayRunAsPublished(savedSource()?.url, customUrlWaiting()) {
++            isPublishedBundleUrl(it, DEFAULT_BUNDLE_URL)
++        }
++        if (!allowed) return@withBundleLock false
++        val signed = releaseManifest.isFile && releaseSignature.isFile
++        val bytes = if (signed || note) bundle.readBytes() else null
++        if (signed) {
++            if (!savedReleaseLists(bytes!!)) return@withBundleLock false
++        } else if (!unsignedReleaseAllowed(BuildConfig.REQUIRE_SIGNED, acceptedSequence())) {
++            return@withBundleLock false
++        }
++        if (note) {
++            loadedHash = sha256Hex(bytes!!)
++            loadedKind = if (signed) "signed" else "unsigned"
++            loadedFrom = "downloaded"
++        }
++        true
+     }
+ 
+     private fun loadsPublishedBundle() = customUrl() == null
+@@ -249,15 +272,6 @@ object RevengeUpdater {
+         return release.lists(publishedName(bytes), bytes)
+     }
+ 
+-    /**
+-     * Whether the saved bundle is one a signed release listed. The check on download doesn't cover a file that's changed
+-     * afterwards. Until builds are made strict ([BuildConfig.REQUIRE_SIGNED]) a bundle without a release is let through.
+-     */
+-    private fun savedBundleIsSigned(): Boolean = withBundleLock {
+-        if (!releaseManifest.isFile || !releaseSignature.isFile) unsignedReleaseAllowed(BuildConfig.REQUIRE_SIGNED, acceptedSequence())
+-        else savedReleaseLists(bundle.readBytes())
+-    }
+-
+     private class SignedRelease(val release: BundleRelease, val manifest: ByteArray, val signature: ByteArray)
+ 
+     /** The server's release, checked before any bundle is taken; null when it has none and that's allowed */
+@@ -377,9 +391,15 @@ object RevengeUpdater {
+      * Trigger a download. If [userInitiated] is true (retry from the error dialog), the timeout
+      * is disabled and a success dialog is shown on the next available activity.
+      */
+-    fun downloadScript(userInitiated: Boolean = false, showDialog: Boolean = true): Job = scope.launch {
++    fun downloadScript(userInitiated: Boolean = false, showDialog: Boolean = true, embeddedApk: String? = null): Job = scope.launch {
+         try {
+-            downloadLock.withLock { download(userInitiated, showDialog) }
++            downloadLock.withLock {
++                if (embeddedApk != null && !hasBundle() && configuredCustomUrl() == null) {
++                    runCatching { seedLocalBundle(embeddedApk) }
++                        .onFailure { log.w("Local startup unavailable, using network", it) }
++                }
++                download(userInitiated, showDialog)
++            }
+         } catch (e: Throwable) {
+             log.e("Failed to download script", e)
+             // With a downloaded copy Endcord still starts, so a failed update check (offline, say) stays quiet
+@@ -389,6 +409,32 @@ object RevengeUpdater {
+         }
+     }
+ 
++    // The local copy uses the same signing key, sequence policy and rollback guard as downloads.
++    private fun seedLocalBundle(apk: String) {
++        java.util.zip.ZipFile(apk).use { zip ->
++            for (url in bundleUrls()) {
++                val name = url.substringAfterLast('/')
++                val entry = zip.getEntry("assets/startup/$name.pack") ?: continue
++                val local = LocalBundle.read(zip.getInputStream(entry))
++                val release = BundleRelease.parse(local.manifest, local.signature) ?: continue
++                if (release.sequence < acceptedSequence() || !release.lists(name, local.payload)) continue
++                if (publishedName(local.payload) != name) continue
++                val installed = bootGuard.withLock {
++                    if (hasBundle() || configuredCustomUrl() != null) return@withLock false
++                    bootGuard.replace(bundle, releaseFiles(), local.payload, running = loadedHash) {
++                        keepRelease(SignedRelease(release, local.manifest, local.signature))
++                        etag.writeText(savedSourceText(url, null))
++                        bundle.writeBytesAtomically(local.payload)
++                    }
++                }
++                if (installed) {
++                    _downloadReady.complete(Unit)
++                    return
++                }
++            }
++        }
++    }
++
+     private suspend fun download(userInitiated: Boolean, showDialog: Boolean) {
+         val urls = bundleUrls()
+         val saved = savedSource()
+@@ -619,7 +665,7 @@ val revengeUpdater by tweak {
+     withAppContext { ctx ->
+         RevengeUpdater.attachContext(ctx)
+         RevengeUpdater.bytecodeVersion = HermesBytecode.version(ctx)
+-        RevengeUpdater.downloadScript(userInitiated = false, showDialog = false)
++        RevengeUpdater.downloadScript(userInitiated = false, showDialog = false, embeddedApk = modulePath)
+     }
+ 
+     withAppActivity { activity -> RevengeUpdater.askAboutCustomUrl(activity) }

@@ -2,7 +2,7 @@ name: Build optimized Android installer
 on:
   push:
     branches: [endcord-optimized]
-    paths: [build-android.sh, Endcord-Optimized.zip, .github/workflows/optimized.yml]
+    paths: [build-android.sh, 'startup/**', Endcord-Optimized.zip, .github/workflows/optimized.yml]
 permissions:
   contents: read
 jobs:
@@ -38,13 +38,13 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: optimized-android
-          path: release
+          path: launch-v2
       - name: Publish first verified build on the optimized branch
         run: |
           test "$GITHUB_REF" = refs/heads/endcord-optimized
-          if git cat-file -e HEAD:release/endcord-installer.apk 2>/dev/null; then exit 0; fi
+          if git cat-file -e HEAD:launch-v2/endcord-installer.apk 2>/dev/null; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release/endcord-{installer.apk,xposed.apk,release.json,release.sig} release/endcord.{min.js,v98.hbc,v99.hbc}
+          git add launch-v2/endcord-{installer.apk,xposed.apk,release.json,release.sig} launch-v2/endcord.{min.js,v98.hbc,v99.hbc}
           git commit -m "Publish optimized Android installer and signed runtime"
           git push origin HEAD:refs/heads/endcord-optimized
