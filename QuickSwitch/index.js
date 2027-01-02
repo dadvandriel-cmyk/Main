@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const { React, ReactNative: RN } = vendetta.metro.common;
-  const { View, Text, Pressable, ScrollView } = RN;
+  const { View, Text, Pressable, ScrollView, TextInput, Image } = RN;
   const h = React.createElement;
   const c = { bg: "#141518", card: "#202227", edge: "#35373e", fg: "#f2f3f5", muted: "#a9abb3", green: "#56cf91" };
   const row = { flexDirection: "row", alignItems: "center" };
@@ -21,20 +21,66 @@
   function store(name) {
     try { return metro.findByStoreName(name); } catch { return null; }
   }
+  // Saved locally: account IDs with your nicknames and order. Never names from Discord, tokens or sessions.
+  const data = vendetta.plugin?.storage ?? {};
+  const MAX_LABEL = 32;
+  const cleanLabel = value => String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, MAX_LABEL);
+  function savedLabels() {
+    const value = data.labels;
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  }
+  function savedOrder() {
+    return Array.isArray(data.order) ? data.order.map(String) : [];
+  }
+  // Saved order first, then accounts not ordered yet in Discord's order.
+  function ordered(users, order = savedOrder()) {
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return users.map((u, i) => [u, rank.has(u.id) ? rank.get(u.id) : order.length + i])
+      .sort((a, b) => a[1] - b[1]).map(pair => pair[0]);
+  }
+  function avatarURL(user) {
+    for (const source of [user, store("UserStore")?.getUser?.(user.id)]) {
+      try {
+        const url = source?.getAvatarURL?.(undefined, 64);
+        if (typeof url === "string" && /^https:\/\//.test(url)) return url;
+      } catch {}
+    }
+    const id = String(user.id);
+    if (!/^\d+$/.test(id)) return;
+    if (typeof user.avatar === "string" && /^(?:a_)?[0-9a-f]{32}$/.test(user.avatar))
+      return "https://cdn.discordapp.com/avatars/" + id + "/" + user.avatar + ".png?size=64";
+    let index = 0;
+    try {
+      if (user.discriminator && user.discriminator !== "0") index = Number(user.discriminator) % 5;
+      else if (typeof BigInt === "function") index = Number(BigInt(id) / BigInt(4194304) % BigInt(6));
+    } catch {}
+    return "https://cdn.discordapp.com/embed/avatars/" + (index || 0) + ".png";
+  }
+  function Avatar({ uri, name }) {
+    const [failed, setFailed] = React.useState(false);
+    const size = { width: 32, height: 32, borderRadius: 16, marginRight: 12, backgroundColor: c.edge };
+    if (uri && !failed && Image)
+      return h(Image, { source: { uri }, accessible: false, onError: () => setFailed(true), style: size });
+    return h(View, { accessible: false, style: { ...size, alignItems: "center", justifyContent: "center" } },
+      text(String(name || "?").slice(0, 1).toUpperCase(), { fontWeight: "700" }));
+  }
   function accounts() {
     const saved = store("MultiAccountStore");
     const users = new Map();
     let me;
     function put(user) {
-      if (!user?.id || users.has(user.id)) return;
-      users.set(user.id, { id: user.id, name: user.username || user.globalName || String(user.id) });
+      if (!user?.id || users.has(String(user.id))) return;
+      const id = String(user.id);
+      const name = user.username || user.globalName || id;
+      users.set(id, { id, name, global: typeof user.globalName === "string" && user.globalName !== name ? user.globalName : "",
+        avatar: avatarURL(user) });
     }
     try { me = store("UserStore")?.getCurrentUser?.(); put(me); } catch {}
     try {
       const list = saved?.getValidUsers?.() ?? saved?.getUsers?.();
       if (Array.isArray(list)) list.forEach(put);
     } catch {}
-    return { current: me?.id, users: [...users.values()] };
+    return { current: me?.id == null ? undefined : String(me.id), users: ordered([...users.values()]) };
   }
 
   // Optional Discord exports vary across Android releases.
@@ -141,6 +187,10 @@
 
     const [challenge, setChallenge] = React.useState("");
     const [help, setHelp] = React.useState(false);
+    // Draft while editing: { labels, order }. Nothing is saved until Save.
+    const [draft, setDraft] = React.useState(null);
+    if (typeof vendetta.storage?.useProxy === "function") vendetta.storage.useProxy(data);
+    const names = savedLabels();
     React.useEffect(() => { setChallenge(""); setError(""); setNotice(""); }, [current]);
     async function run(id, chooserOnly = false) {
       if (pending || !enabled) return;
@@ -181,12 +231,82 @@
         disabled: active || busy, onPress, style: ({ pressed }) => ({ ...row, padding: 12, minHeight: 50, borderRadius: 12, backgroundColor: pressed || active ? "#30333a" : "transparent" }) },
         text(title, { flex: 1, fontWeight: "600" }, { numberOfLines: 1 }),
         active ? text("✓", { color: c.green, fontSize: 20 }) : label("›", { fontSize: 22 }));
+    const account = u => {
+      const active = u.id === current;
+      const nick = typeof names[u.id] === "string" ? cleanLabel(names[u.id]) : "";
+      const title = nick || u.global || "@" + u.name;
+      const handle = title === "@" + u.name ? "" : "@" + u.name;
+      return h(Pressable, { key: u.id, accessibilityRole: "button", accessibilityLabel: handle ? title + ", " + handle : title,
+        accessibilityState: { selected: active }, disabled: active || busy, onPress: () => run(u.id),
+        style: ({ pressed }) => ({ ...row, padding: 10, minHeight: 56, borderRadius: 12, backgroundColor: pressed || active ? "#30333a" : "transparent" }) },
+        h(Avatar, { uri: u.avatar, name: nick || u.global || u.name }),
+        h(View, { style: { flex: 1 } },
+          text(title, { fontWeight: "600" }, { numberOfLines: 1 }),
+          !!handle && label(handle, {}, { numberOfLines: 1 })),
+        active ? text("✓", { color: c.green, fontSize: 20 }) : label("›", { fontSize: 22 }));
+    };
+    const small = (title, onPress, disabled, hint) =>
+      h(Pressable, { key: hint, accessibilityRole: "button", accessibilityLabel: hint, disabled, onPress,
+        style: { width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.35 : 1 } },
+        text(title, { fontSize: 18 }));
+    function startEditing() {
+      setDraft({ labels: Object.fromEntries(users.map(u => [u.id, typeof names[u.id] === "string" ? names[u.id] : ""])),
+        order: users.map(u => u.id) });
+    }
+    function move(index, step) {
+      setDraft(d => {
+        const order = d.order.slice();
+        const to = index + step;
+        if (to < 0 || to >= order.length) return d;
+        [order[index], order[to]] = [order[to], order[index]];
+        return { ...d, order };
+      });
+    }
+    function save() {
+      const visible = new Set(users.map(u => u.id));
+      // Keep entries for accounts Discord is not listing right now.
+      const labels = {};
+      for (const [id, value] of Object.entries(savedLabels())) if (!visible.has(id)) labels[id] = cleanLabel(value);
+      for (const id of visible) { const value = cleanLabel(draft.labels[id]); if (value) labels[id] = value; }
+      data.labels = labels;
+      data.order = [...draft.order.filter(id => visible.has(id)), ...savedOrder().filter(id => !visible.has(id))];
+      setDraft(null);
+      refresh();
+    }
+    function forget() {
+      delete data.labels;
+      delete data.order;
+      setDraft(null);
+      refresh();
+    }
+    const editor = () => {
+      const byId = new Map(users.map(u => [u.id, u]));
+      const order = [...draft.order.filter(id => byId.has(id)), ...users.map(u => u.id).filter(id => !draft.order.includes(id))];
+      return [
+        label("Nicknames and order are saved only in this plugin on this device. Leave a name empty to use Discord’s.", { margin: 10, lineHeight: 18 }),
+        ...order.map((id, i) => {
+          const u = byId.get(id);
+          return h(View, { key: "edit-" + id, style: { ...row, paddingVertical: 4, paddingHorizontal: 6 } },
+            h(Avatar, { uri: u.avatar, name: u.global || u.name }),
+            h(TextInput, { value: draft.labels[id] ?? "", placeholder: u.global || "@" + u.name, placeholderTextColor: c.muted,
+              maxLength: MAX_LABEL, autoCorrect: false, accessibilityLabel: "Nickname for @" + u.name,
+              onChangeText: value => setDraft(d => ({ ...d, labels: { ...d.labels, [id]: value } })),
+              style: { flex: 1, minHeight: 44, color: c.fg, fontSize: 15, paddingHorizontal: 10, borderWidth: 1, borderColor: c.edge, borderRadius: 10, backgroundColor: c.card } }),
+            small("↑", () => move(i, -1), i === 0, "Move @" + u.name + " up"),
+            small("↓", () => move(i, 1), i === order.length - 1, "Move @" + u.name + " down"));
+        }),
+        button("Save names and order", save),
+        button("Cancel", () => setDraft(null)),
+        button("Forget saved names and order", forget)
+      ];
+    };
     return h(View, { style: { backgroundColor: c.bg, padding: 10, borderRadius: 18, borderWidth: 1, borderColor: c.edge } },
-      text("Switch account", { fontSize: 18, fontWeight: "700", margin: 10 }),
-      ...users.map(u => button("@" + u.name, () => run(u.id), u.id === current, u.id)),
+      text(draft ? "Edit accounts" : "Switch account", { fontSize: 18, fontWeight: "700", margin: 10 }),
+      ...(draft ? editor() : users.map(account)),
       !users.length && label("No accounts visible to QuickSwitch.", { margin: 10 }),
-      api.add && button("+  Add Account", () => run()),
-      api.choose && button("Open Discord account switcher", () => run(null, true)),
+      !draft && users.length > 0 && button("Edit names and order", startEditing),
+      !draft && api.add && button("+  Add Account", () => run()),
+      !draft && api.choose && button("Open Discord account switcher", () => run(null, true)),
 
       !api.add && !api.choose && label("No compatible Discord menu found. Open the arrow next to your profile name, then return here and rescan.", { margin: 10, lineHeight: 18 }),
       button("Rescan Discord menus", () => { setError(""); rescan(); }),
@@ -308,7 +428,7 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label("QuickSwitch 0.9.1 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
+      h(Panel), label("QuickSwitch 0.10 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
   }
   let timer, attempts = 0;
   const MAX_ATTEMPTS = 20;

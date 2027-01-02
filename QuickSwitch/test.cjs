@@ -22,9 +22,9 @@ const React = { Fragment: "Fragment",
     return [state[index], value => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
   }
 };
-const ReactNative = Object.fromEntries(["View", "Text", "Pressable", "TextInput", "ScrollView", "Modal"].map(key => [key, key]));
+const ReactNative = Object.fromEntries(["View", "Text", "Pressable", "TextInput", "ScrollView", "Modal", "Image"].map(key => [key, key]));
 const h = React.createElement;
-const timeouts=[];
+const timeouts=[], storage={};
 let page, opened = 0, current = { ACCOUNT: {} }, timer;
 const api = {
   get SETTING_RENDERER_CONFIG() { return {...current}; },
@@ -42,7 +42,7 @@ const patcher = { after(k,obj,fn) {
 }, before(k,obj,fn) {
   const prior=obj[k]; obj[k]=(...args)=>{fn(args); return prior(...args);}; return ()=>{obj[k]=prior;};
 }};
-const plugin = vm.runInNewContext(source,{vendetta:{metro,patcher},setInterval:(fn,ms)=>{timer=fn;timer.ms=ms;return fn;},clearInterval:()=>timer=null,setTimeout:(fn,ms)=>timeouts.push(fn),clearTimeout:()=>{}});
+const plugin = vm.runInNewContext(source,{vendetta:{metro,patcher,plugin:{storage}},setInterval:(fn,ms)=>{timer=fn;timer.ms=ms;return fn;},clearInterval:()=>timer=null,setTimeout:(fn,ms)=>timeouts.push(fn),clearTimeout:()=>{}});
 const sections = [{settings:["AccountSwitcher"]},{settings:["ACCOUNT"]}];
 (async () => {
 plugin.onLoad();
@@ -59,7 +59,7 @@ assert.equal(page.render,plugin.settings);
 function buttons(){
   cursor=0;
   const panel=page.render().props.children[0];
-  return panel.type({}).props.children.filter(n=>n?.type==="Pressable" && !["Rescan Discord menus","Passkey or MFA help"].includes(n.props.accessibilityLabel));
+  return panel.type({}).props.children.filter(n=>n?.type==="Pressable" && !["Rescan Discord menus","Passkey or MFA help","Edit names and order"].includes(n.props.accessibilityLabel));
 }
 assert.equal(buttons()[0].props.disabled,true);
 assert.equal(buttons().length,1);
@@ -204,6 +204,65 @@ for(let i=0;i<3;i++){
   plugin.onUnload();
   assert.equal(sections.length,2);
 }
-console.log("Passed manifest, settings order, deduplication, navigation, registered screens, no third-party login, native add, lazy loading, unload, busy state, timeout, retry backoff, Endcord config copy and three reload cycles");
+// Avatars, nicknames and order.
+function tree(){ cursor=0; return page.render().props.children[0].type({}); }
+function all(node,pred,out=[]){
+  if(!node||typeof node!=="object") return out;
+  if(Array.isArray(node)){ node.forEach(n=>all(n,pred,out)); return out; }
+  if(pred(node)) out.push(node);
+  return all(node.props?.children,pred,out);
+}
+const find=name=>all(tree(),n=>n.props?.accessibilityLabel===name)[0];
+const rows=()=>all(tree(),n=>n.type==="Pressable"&&/^\d+$/.test(n.key??"")).map(n=>n.props.accessibilityLabel);
+stores.UserStore={getCurrentUser:()=>({id:"1",username:"one",getAvatarURL:()=>"https://cdn.discordapp.com/avatars/1/own.png"})};
+stores.MultiAccountStore={getValidUsers:()=>[
+  {id:"2",username:"two",globalName:"Two G",avatar:"a".repeat(32)},
+  {id:"3",username:"three",discriminator:"0"}]};
+delete api.switchAccountById; delete api.openAccountSwitcher; delete current.ACCOUNT_SWITCHER;
+plugin.onLoad(); api.createList({sections});
+api.SETTING_RENDERER_CONFIG[sections[1].settings[0]].onPress();
+state.length=0;
+assert.deepEqual(rows(),["@one","Two G, @two","@three"]);
+const avatars=all(tree(),n=>typeof n.type==="function"&&n.type.name==="Avatar"&&n.props.uri).map(n=>n.props.uri);
+assert.deepEqual(avatars,["https://cdn.discordapp.com/avatars/1/own.png",
+  "https://cdn.discordapp.com/avatars/2/"+"a".repeat(32)+".png?size=64","https://cdn.discordapp.com/embed/avatars/0.png"]);
+// Cancel leaves storage alone.
+find("Edit names and order").props.onPress();
+find("Nickname for @two").props.onChangeText("Nope");
+find("Cancel").props.onPress();
+assert.equal(storage.labels,undefined);
+assert.equal(find("Nickname for @two"),undefined);
+// Save trims, strips control characters, caps length and keeps hidden accounts.
+storage.labels={"9":"Old"}; storage.order=["9"];
+find("Edit names and order").props.onPress();
+assert.equal(find("Edit names and order"),undefined);
+assert.equal(find("Open Discord account switcher"),undefined);
+find("Nickname for @three").props.onChangeText("  Work\u0007 ");
+find("Nickname for @two").props.onChangeText("x".repeat(40));
+assert.equal(find("Move @one up").props.disabled,true);
+assert.equal(find("Move @three down").props.disabled,true);
+find("Move @three up").props.onPress();
+find("Save names and order").props.onPress();
+assert.deepEqual({...storage.labels},{"9":"Old","3":"Work","2":"x".repeat(32)});
+assert.deepEqual([...storage.order],["1","3","2","9"]);
+assert.deepEqual(rows(),["@one","Work, @three","x".repeat(32)+", @two"]);
+assert.equal(all(tree(),n=>typeof n.type==="function"&&n.type.name==="Avatar")[1].props.name,"Work");
+// Switching still passes Discord's own ID.
+const picked=[]; api.switchAccountById=id=>picked.push(id);
+await find("Work, @three").props.onPress();
+assert.deepEqual(picked,["3"]);
+delete api.switchAccountById;
+// Empty name falls back to Discord's name. Forget clears everything.
+find("Edit names and order").props.onPress();
+find("Nickname for @three").props.onChangeText("");
+find("Save names and order").props.onPress();
+assert.equal(storage.labels["3"],undefined);
+find("Edit names and order").props.onPress();
+find("Forget saved names and order").props.onPress();
+assert.equal(storage.labels,undefined);
+assert.equal(storage.order,undefined);
+assert.deepEqual(rows(),["@one","Two G, @two","@three"]);
+plugin.onUnload();
+console.log("Passed manifest, settings order, deduplication, navigation, registered screens, no third-party login, native add, lazy loading, unload, busy state, timeout, retry backoff, Endcord config copy, three reload cycles, avatars, nicknames and order");
 
 })().catch(err=>{console.error(err);process.exitCode=1;});
