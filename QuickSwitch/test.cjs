@@ -24,6 +24,7 @@ const React = { Fragment: "Fragment",
 };
 const ReactNative = Object.fromEntries(["View", "Text", "Pressable", "TextInput", "ScrollView", "Modal"].map(key => [key, key]));
 const h = React.createElement;
+const timeouts=[];
 let page, opened = 0, current = { ACCOUNT: {} }, timer;
 const api = {
   get SETTING_RENDERER_CONFIG() { return {...current}; },
@@ -41,7 +42,7 @@ const patcher = { after(k,obj,fn) {
 }, before(k,obj,fn) {
   const prior=obj[k]; obj[k]=(...args)=>{fn(args); return prior(...args);}; return ()=>{obj[k]=prior;};
 }};
-const plugin = vm.runInNewContext(source,{vendetta:{metro,patcher},setInterval:fn=>timer=fn,clearInterval:()=>timer=null});
+const plugin = vm.runInNewContext(source,{vendetta:{metro,patcher},setInterval:(fn,ms)=>{timer=fn;timer.ms=ms;return fn;},clearInterval:()=>timer=null,setTimeout:(fn,ms)=>timeouts.push(fn),clearTimeout:()=>{}});
 const sections = [{settings:["AccountSwitcher"]},{settings:["ACCOUNT"]}];
 (async () => {
 plugin.onLoad();
@@ -106,21 +107,21 @@ let signIns=0;
 api.openAddAccountModal=(...args)=>{assert.equal(args.length,0);signIns++;};
 api.switchAccountById=async()=>({mfa:true,success:false});
 await buttons()[1].props.onPress();
-assert.equal(state[3],"MFA");
+assert.equal(state[5],"MFA");
 assert.equal(signIns,0);
 await buttons().find(b=>b.props.accessibilityLabel==="Sign in through Discord").props.onPress();
 assert.equal(signIns,1);
-assert.equal(state[3],"");
+assert.equal(state[5],"");
 api.switchAccountById=async()=>{throw {body:{code:60003,message:"private"}};};
 await buttons()[1].props.onPress();
-assert.equal(state[3],"MFA");
+assert.equal(state[5],"MFA");
 assert.ok(!JSON.stringify(state).includes("private"));
 api.switchAccountById=async()=>({error:{code:50178}});
 await buttons()[1].props.onPress();
-assert.equal(state[3],"Account verification");
+assert.equal(state[5],"Account verification");
 api.switchAccountById=async()=>{throw Error("RP ID mismatch private")};
 await buttons()[1].props.onPress();
-assert.equal(state[3],"Passkey");
+assert.equal(state[5],"Passkey");
 assert.ok(!JSON.stringify(state).includes("private"));
 assert.equal(signIns,1);
 assert.ok(!buttons().some(b=>b.props.accessibilityLabel==="Sign in through Discord"));
@@ -146,6 +147,63 @@ const create=api.createList; delete api.createList;
 plugin.onLoad(); api.createList=create; timer();
 assert.equal(api.createList({sections}).length,3);
 plugin.onUnload();
-console.log("Passed manifest, settings order, deduplication, navigation, registered screens, no third-party login, native add, lazy loading and unload");
+// Retries slow down after a minute instead of running every 3 s forever.
+delete api.createList; plugin.onLoad();
+assert.equal(timer.ms,3000);
+for(let i=0;i<20;i++) timer();
+assert.equal(timer.ms,15000);
+api.createList=create; timer();
+assert.equal(timer,null);
+plugin.onUnload();
+// Busy state, success notice and a call that never settles.
+plugin.onLoad();
+api.createList({sections});
+api.SETTING_RENDERER_CONFIG[sections[1].settings[0]].onPress();
+delete current.AccountSwitcher;
+api.openLazy=undefined;
+let resolveSwitch;
+api.switchAccountById=()=>new Promise(r=>resolveSwitch=r);
+timeouts.length=0;
+const slow=buttons()[1].props.onPress();
+await null;
+assert.equal(state[2],true);
+assert.ok(buttons().every(b=>b.props.disabled));
+resolveSwitch(true); await slow;
+assert.equal(state[2],false);
+assert.equal(state[3],"Switch requested.");
+api.switchAccountById=()=>new Promise(()=>{});
+const stuck=buttons()[1].props.onPress();
+await null;
+timeouts.at(-1)(); await stuck;
+assert.equal(state[1],"Discord did not respond. Try again.");
+assert.equal(state[2],false);
+let calls=0; api.switchAccountById=()=>{calls++;};
+await buttons()[1].props.onPress();
+assert.equal(calls,1);
+plugin.onUnload();
+// Endcord copies the renderer config into its own getter after QuickSwitch registers.
+plugin.onLoad();
+api.createList({sections});
+const snapshot=api.SETTING_RENDERER_CONFIG;
+Object.defineProperty(api,"SETTING_RENDERER_CONFIG",{configurable:true,enumerable:true,get:()=>({...snapshot}),set(){}});
+plugin.onUnload();
+assert.equal(sections.length,2);
+api.switchAccountById=undefined; delete api.openAccountSwitcher;
+plugin.onLoad();
+current.ACCOUNT_SWITCHER={onPress:()=>opened++};
+Object.defineProperty(api,"SETTING_RENDERER_CONFIG",{configurable:true,enumerable:true,get:()=>({...snapshot,ACCOUNT_SWITCHER:current.ACCOUNT_SWITCHER}),set(){}});
+api.createList({sections});
+const before=opened;
+await buttons().find(b=>b.props.accessibilityLabel==="Open Discord account switcher").props.onPress();
+assert.equal(opened,before+1);
+plugin.onUnload();
+// Three enable and disable cycles leave one row while on and none when off.
+for(let i=0;i<3;i++){
+  plugin.onLoad(); api.createList({sections}); api.createList({sections});
+  assert.equal(sections.filter(s=>s.label==="QuickSwitch").length,1);
+  plugin.onUnload();
+  assert.equal(sections.length,2);
+}
+console.log("Passed manifest, settings order, deduplication, navigation, registered screens, no third-party login, native add, lazy loading, unload, busy state, timeout, retry backoff, Endcord config copy and three reload cycles");
 
 })().catch(err=>{console.error(err);process.exitCode=1;});

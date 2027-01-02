@@ -110,16 +110,28 @@
     }
     return "";
   }
+  // Discord may never settle a call. Release the lock after this delay.
+  const TIMEOUT = 15000;
   let pending = false;
+  function settle(value) {
+    let id;
+    const limit = new Promise(resolve => { id = setTimeout(() => resolve(timedOut), TIMEOUT); });
+    return Promise.race([Promise.resolve(value), limit]).finally(() => clearTimeout(id));
+  }
+  const timedOut = {};
   function Panel({ dismiss = () => {} }) {
     const [, refresh] = React.useReducer(n => n + 1, 0);
     const [error, setError] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [notice, setNotice] = React.useState("");
+    const live = React.useRef(true);
     React.useEffect(() => {
+      live.current = true;
       const stores = [store("UserStore"), store("MultiAccountStore")].filter(Boolean);
 
       stores.forEach(s => s.addChangeListener?.(refresh));
       return () => {
-
+        live.current = false;
         stores.forEach(s => s.removeChangeListener?.(refresh));
       };
     }, []);
@@ -129,7 +141,7 @@
 
     const [challenge, setChallenge] = React.useState("");
     const [help, setHelp] = React.useState(false);
-    React.useEffect(() => { setChallenge(""); setError(""); }, [current]);
+    React.useEffect(() => { setChallenge(""); setError(""); setNotice(""); }, [current]);
     async function run(id, chooserOnly = false) {
       if (pending || !enabled) return;
       const live = accounts();
@@ -141,23 +153,32 @@
       const fn = chooserOnly ? native.choose : (id ? native.choose || direct : direct || native.choose);
       if (!fn) return setError("No compatible Discord account action is available.");
       pending = true;
-      setError("");
-      setChallenge("");
+      // Ignore updates once the panel has closed.
+      const show = (set, value) => { if (live.current) set(value); };
+      show(setBusy, true);
+      show(setError, "");
+      show(setChallenge, "");
+      show(setNotice, "");
       try {
-        const result = await (id && fn === direct ? fn(id) : fn());
+        const result = await settle(id && fn === direct ? fn(id) : fn());
+        if (result === timedOut) return show(setError, "Discord did not respond. Try again.");
         const status = verificationStatus(result);
-        if (status) return setChallenge(status);
+        if (status) return show(setChallenge, status);
         if (result === false || result?.success === false || result?.error) throw Error();
+        show(setNotice, id && fn === direct ? "Switch requested." : "Opened in Discord.");
         dismiss();
       } catch (failure) {
         const status = verificationStatus(failure);
-        if (status) return setChallenge(status);
-        setError("Discord could not complete the request. Sign in again through Discord’s own account menu.");
-      } finally { pending = false; }
+        if (status) return show(setChallenge, status);
+        show(setError, "Discord could not complete the request. Sign in again through Discord’s own account menu.");
+      } finally {
+        pending = false;
+        show(setBusy, false);
+      }
     }
     const button = (title, onPress, active = false, key = title) =>
       h(Pressable, { key, accessibilityRole: "button", accessibilityLabel: title, accessibilityState: { selected: active },
-        disabled: active, onPress, style: ({ pressed }) => ({ ...row, padding: 12, minHeight: 50, borderRadius: 12, backgroundColor: pressed || active ? "#30333a" : "transparent" }) },
+        disabled: active || busy, onPress, style: ({ pressed }) => ({ ...row, padding: 12, minHeight: 50, borderRadius: 12, backgroundColor: pressed || active ? "#30333a" : "transparent" }) },
         text(title, { flex: 1, fontWeight: "600" }, { numberOfLines: 1 }),
         active ? text("✓", { color: c.green, fontSize: 20 }) : label("›", { fontSize: 22 }));
     return h(View, { style: { backgroundColor: c.bg, padding: 10, borderRadius: 18, borderWidth: 1, borderColor: c.edge } },
@@ -175,6 +196,8 @@
       (help || challenge === "Passkey") && label("RP ID error? Cancel the passkey prompt. In Discord, choose another verification method if offered. Use your authenticator or an unused backup code only in Discord. If passkeys are your only option, use the official Discord app or discord.com. That login stays separate from Endcord.", { margin: 10, lineHeight: 20 }),
       !!challenge && challenge !== "Passkey" && label(challenge + " required. Complete the prompt in Discord. If it did not appear, open Discord’s account menu and sign in again.", { margin: 10, lineHeight: 19 }),
       !!challenge && challenge !== "Passkey" && (api.add || api.choose) && button("Sign in through Discord", () => run()),
+      busy && label("Opening…", { margin: 10 }),
+      !!notice && label(notice, { margin: 10, color: c.green }),
       !!error && label(error, { margin: 10, color: "#ffb5ad", lineHeight: 18 }));
   }
   const ID = "QUICKSWITCH_ACCOUNTS";
@@ -218,7 +241,8 @@
   function register() {
     const obj = lookup("SETTING_RENDERER_CONFIG");
     if (!obj) return false;
-    if (obj.SETTING_RENDERER_CONFIG?.[ID]?.onPress === openPage) return true;
+    // Endcord may have copied this row into its own getter. Keep the module for later lookups.
+    if (obj.SETTING_RENDERER_CONFIG?.[ID]?.onPress === openPage) { constants = obj; return true; }
     const field = "SETTING_RENDERER_CONFIG";
     const original = Object.getOwnPropertyDescriptor(obj, field);
     if (!original?.configurable) return false;
@@ -284,9 +308,10 @@
   }
   function Settings() {
     return h(ScrollView, { contentContainerStyle: { padding: 16 } },
-      h(Panel), label("QuickSwitch 0.9 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
+      h(Panel), label("QuickSwitch 0.9.1 • " + (lastSections ? "Settings row added" : "Open Discord Settings again"), { marginTop: 16 }));
   }
-  let timer;
+  let timer, attempts = 0;
+  const MAX_ATTEMPTS = 20;
   return {
     settings: Settings,
     onLoad() {
@@ -301,10 +326,14 @@
         }
       } catch {}
       install();
-      if (!installed) timer = setInterval(() => {
+      attempts = 0;
+      // Discord loads its settings module late. Retry every 3 s for a minute, then every 15 s.
+      const retry = delay => setInterval(() => {
         install();
-        if (installed) clearInterval(timer);
-      }, 3000);
+        if (installed) { clearInterval(timer); timer = undefined; }
+        else if (++attempts === MAX_ATTEMPTS) { clearInterval(timer); timer = retry(15000); }
+      }, delay);
+      if (!installed) timer = retry(3000);
     },
     onUnload() {
       enabled = false;
